@@ -11,8 +11,10 @@ services:
 
   # Mini App tunnel (README "Mini App"). Starts only with the "webapp"
   # profile — COMPOSE_PROFILES=webapp in .env — and needs TUNNEL_TOKEN there.
+  # Pinned on purpose: this is the internet-facing piece, so it changes only
+  # when the tag here is bumped, not whenever the image is re-pulled.
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.10.7
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
