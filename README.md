@@ -347,6 +347,27 @@ the bot token (HMAC-SHA256) and refused when older than 24 h, so the address
 alone gives nothing away. Forecasts are fetched at most once per 10 minutes
 however many people look.
 
+## MCP (optional)
+
+An [MCP](https://modelcontextprotocol.io) server lets an AI chat app answer
+kitesurfing questions from the bot's own forecast and rules. Read-only tools:
+
+| Tool | Gives |
+|---|---|
+| `kite_forecast` | one day's rideable windows per spot (wind, gusts, direction, rain, kite size) and the hourly wind; `spot` narrows it |
+| `kite_route` | where to ride that day, as `/marsruts` plans it (`prefer`, `max_km`, `dry`, `from_home`) |
+| `kite_spots` | spots and their settings, forecast range, the rider's kites and the wind each is for |
+| `kite_riders` | jump records and the last week of logged sessions |
+
+Set `MCP_TOKEN` in `.env` (24+ random characters, e.g. `openssl rand -hex 24`)
+and restart. It listens on `:8081` (`MCP_PORT`), separate from the Mini App, on
+the `kitebot-mcp` Docker network only — the tunnel never reaches it. A chat app
+in another compose project joins that network as `external` and uses
+`http://kitebot:8081/mcp` with `Authorization: Bearer <MCP_TOKEN>` (Streamable
+HTTP, stateless JSON). Kite sizes and home come from the `/profile` of
+`MCP_PROFILE_USER` (a Telegram user id), default the first `admin_user_ids`
+entry.
+
 ## Development
 
 ```bash

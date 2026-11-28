@@ -8,6 +8,9 @@ services:
     restart: unless-stopped
     # No ports on purpose: the Mini App server (webapp_port in config.yaml)
     # is reachable only on this compose network, by cloudflared below.
+    # The MCP server (MCP_TOKEN in .env, README "MCP") listens on :8081 for
+    # chat apps that join the kitebot-mcp network; cloudflared is not on it.
+    networks: [default, mcp]
 
   # Mini App tunnel (README "Mini App"). Starts only with the "webapp"
   # profile — COMPOSE_PROFILES=webapp in .env — and needs TUNNEL_TOKEN there.
@@ -22,3 +25,7 @@ services:
       - kitebot
     restart: unless-stopped
     profiles: ["webapp"]
+
+networks:
+  mcp:
+    name: kitebot-mcp

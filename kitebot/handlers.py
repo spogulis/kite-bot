@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import secrets
 import shlex
 from dataclasses import dataclass, field
@@ -2028,6 +2029,9 @@ async def post_init(app: Application) -> None:
     if settings.webapp_port:
         from . import webapp  # aiohttp is only needed when the server is on
         await webapp.start(app)
+    if os.environ.get("MCP_TOKEN"):
+        from . import mcp  # read-only tools for AI chat apps (README "MCP")
+        await mcp.start(app)
 
 
 _backfill_running = False
@@ -2086,6 +2090,9 @@ async def post_shutdown(app: Application) -> None:
     if "webapp_runner" in app.bot_data:
         from . import webapp
         await webapp.stop(app)
+    if "mcp_runner" in app.bot_data:
+        from . import mcp
+        await mcp.stop(app)
 
 
 def register(app: Application) -> None:
