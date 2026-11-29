@@ -19,6 +19,11 @@ min_window_hours: 2          # conditions must hold at least this many hours in 
                              # up to a spot's min_wind shows as "tikai ar matraci"; 0 = off
 # wind_band: 3               # max wind spread (in wind_unit) shown as one line; a bigger
                              # change splits the day into separate lines (different kite sizes)
+daily_min_temp: -1          # daily kite post skips windows at this °C or colder; null = off
+# Snowkite (separate spots: /addsnowspot, data/snow_spots.yaml). Shown in the
+# morning post only on a snow cover this thick — on a frozen lake also this much ice.
+snow_min_depth_cm: 20
+snow_min_ice_cm: 15
 day_start_hour: 8            # only count hours between these two (local time at the spot)
 day_end_hour: 20
 

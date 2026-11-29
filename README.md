@@ -104,6 +104,9 @@ Work the same in groups and in private chats.
 | `/addspot "Name" lat lon [min=6] [max=20] [dirs=290-20,110-170] [cell=land\|sea\|nearest]` | Full form for power users (min/max in your `wind_unit`) |
 | `/manage` | Admin buttons per spot: 🧭 toggle allowed wind directions, 🗑 delete (with confirmation) |
 | `/delspot <name>` | Remove a spot as a text command |
+| `/sniegs` | Snowkite forecast for the snowkite spots, with the reason a spot is out (too little snow, ice too thin, no wind) — see [Snowkite](#snowkite) |
+| `/snowspots`, `/addsnowspot Name [ezers] [sniegs=20] [ledus=15]`, `/delsnowspot <name>` | Manage the separate snowkite spot list (same wind options as `/addspot`; `ezers` = frozen lake, needs ice too) |
+| `/ledus <name> 22` | Report a measured ice thickness (cm) for a lake spot; `-` clears it |
 | `/testdigest` | Preview today's daily digest in this chat, incl. whether it would actually be sent (admins) |
 | `/woorider <name>` | Search WOO Sports for a rider and add them via buttons (admins) |
 | `/records` | The crew's jump-record leaderboard (open to everyone) |
@@ -155,6 +158,9 @@ restart — friends keep their personal DM digests, but editing is locked down.
 | `wind_band` | per unit (3 m/s / 6 kn) | Max wind spread reported as one line; bigger changes split the day into separate lines (different kite sizes). `0` disables |
 | `default_model` | `best_match` | Weather model: `best`, `gfs` (Windguru's GFS 13 km table), `icon`, `ecmwf`, `harmonie` (2 km, ~ Windguru's HARM-DK column; northern/central Europe, best for 1–2 days ahead); per-spot override via `model=` |
 | `default_cell` | `land` | Forecast grid cell for newly added spots: `sea` reads the wind over the water — set it if your spots are coastal (the example config does); `land` suits small lakes/lagoons |
+| `daily_min_temp` | `-1` | The daily (water) kite post leaves out windows whose mean air temperature is this °C or colder; `null` = off. `/prognoze` and the others still show them |
+| `snow_min_depth_cm` | `20` | Snow cover a [snowkite](#snowkite) spot needs (per spot: `sniegs=`) |
+| `snow_min_ice_cm` | `15` | Ice a frozen-lake snowkite spot needs (per spot: `ledus=`) |
 | `day_start_hour` / `day_end_hour` | `8` / `20` | Daylight window (spot-local time) |
 | `admin_user_ids` | `[]` | Who may change spots/subscriptions (see above) |
 | `webapp_port` | `0` | Port of the [Mini App](#mini-app-optional) server inside the bot; `0` = off |
@@ -187,6 +193,29 @@ model can be far offshore — with `gfs` it lands 12 km out for some Gulf of Rig
 spots, reading ~1 m/s too strong and turning a marginal day into a false
 window. Compare against `nearest` when a spot's forecast disagrees with
 Windguru.
+
+## Snowkite
+
+Snowkite spots are a separate list (`data/snow_spots.yaml`, managed with
+`/addsnowspot`, `/snowspots`, `/delsnowspot`) and never mix with the water
+spots. A snowkite window uses the same wind, direction and daylight rules,
+plus:
+
+- **Snow**: the model's snow depth (Open-Meteo `snow_depth`, read from the
+  land grid cell) must stay at least `snow_min_depth_cm` (default 20 cm) for
+  the whole window. No snow data counts as no snow.
+- **Ice** (spots added with `ezers`): no weather API forecasts lake ice, so
+  the bot estimates it from the last 92 days of daily mean air temperature
+  with Stefan's law (`1.7 × √frost-degree-days`, after ~10 degree-days of
+  freeze-up, melting 1 cm per thaw degree-day) — deliberately on the thin
+  side. A thickness measured on the spot with `/ledus Name 22` replaces the
+  estimate from that day on. The day's ice must be at least
+  `snow_min_ice_cm` (default 15 cm).
+
+The morning post gets a "❄️ Sniega kaits" section only when a snowkite spot
+has such a window today; otherwise nothing about snow appears. A snow window
+alone is enough for the morning post to go out. ⚠️ The ice figure is an
+estimate unless measured — always check the ice yourself.
 
 ## Rider recap (WOO Sports & Surfr)
 

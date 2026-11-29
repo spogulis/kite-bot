@@ -23,15 +23,15 @@ from telegram.ext import (
     MessageHandler, filters,
 )
 
-from . import config, routes, surfr, woo
+from . import config, routes, snow, surfr, woo
 from .analysis import (
-    clip_past, dry_windows, narrowed_bounds, sectors_from_toggles, toggles_from_sectors,
+    clip_past, clip_to_day, dry_windows, narrowed_bounds, sectors_from_toggles, toggles_from_sectors,
 )
 from .checker import gather_results
-from .config import Spot, Subscription
+from .config import SnowSpot, Spot, Subscription
 from .messages import (
-    DIRECTION_LABELS_LV, WEEKDAYS_LV, SpotResult, any_windows, build_digest, describe_spot,
-    split_message, to_plain, today_windows, unit_label,
+    DIRECTION_LABELS_LV, WEEKDAYS_LV, SpotResult, any_windows, build_digest, build_snow_digest,
+    describe_snow_spot, describe_spot, split_message, to_plain, today_windows, unit_label,
 )
 
 log = logging.getLogger(__name__)
@@ -74,6 +74,13 @@ HELP_LV = """\
 /addspot Nosaukums — pievienot spotu (pēc tam atsūti atrašanās vietu 📎)
 /manage — pārvaldība ar pogām: virzieni, dzēšana (adminiem)
 /delspot &lt;nosaukums&gt; — dzēst ar komandu
+
+<b>Sniega kaits</b> (atsevišķi spoti; rīta ziņā tikai, ja ir biezs sniegs — un uz ezera arī ledus)
+/sniegs — sniega kaita prognoze
+/snowspots — sniega kaita spotu saraksts
+/addsnowspot Nosaukums [ezers] — pievienot (pēc tam atrašanās vieta 📎); sniegs=20 ledus=15 cm
+/ledus Nosaukums 22 — ziņot izmērīto ledus biezumu (cm)
+/delsnowspot &lt;nosaukums&gt; — dzēst (adminiem)
 
 <b>Braucēju statistika (WOO / Surfr)</b>
 /records — komandas lēcienu rekordu tabula
@@ -229,7 +236,8 @@ def _manage_keyboard(spots: list) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def _dir_keyboard(spot: Spot) -> InlineKeyboardMarkup:
+def _dir_keyboard(spot: Spot, snow_spot: bool = False) -> InlineKeyboardMarkup:
+    prefix = "sdir" if snow_spot else "dir"
     toggles = toggles_from_sectors(spot.good_directions)
     rows: list = []
     row: list = []
@@ -239,17 +247,18 @@ def _dir_keyboard(spot: Spot) -> InlineKeyboardMarkup:
         text = mark + label
         if bounds:
             text += f" {round(bounds[0])}°–{round(bounds[1])}°"
-        row.append(InlineKeyboardButton(text, callback_data=f"dir:{spot.name}:{i}"))
+        row.append(InlineKeyboardButton(text, callback_data=f"{prefix}:{spot.name}:{i}"))
         if len(row) == 2:
             rows.append(row)
             row = []
     if row:
         rows.append(row)
     rows.append([
-        InlineKeyboardButton("✳️ Jebkurš virziens", callback_data=f"dir:{spot.name}:any"),
-        InlineKeyboardButton("✔️ Gatavs", callback_data=f"dir:{spot.name}:done"),
+        InlineKeyboardButton("✳️ Jebkurš virziens", callback_data=f"{prefix}:{spot.name}:any"),
+        InlineKeyboardButton("✔️ Gatavs", callback_data=f"{prefix}:{spot.name}:done"),
     ])
-    rows.append([InlineKeyboardButton("⬅️ Atpakaļ uz sarakstu", callback_data="manage")])
+    if not snow_spot:
+        rows.append([InlineKeyboardButton("⬅️ Atpakaļ uz sarakstu", callback_data="manage")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -936,6 +945,9 @@ async def on_location(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if pending is None:
         return
     _pending_locations.pop((msg.chat_id, user.id), None)
+    if pending.get("snow"):
+        await _snow_location(msg, pending)
+        return
     if datetime.now(timezone.utc) > pending["expires"]:
         await msg.reply_text("Laiks pagājis — sāc vēlreiz ar /addspot Nosaukums.")
         return
@@ -989,6 +1001,239 @@ async def cmd_delspot(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await msg.reply_text(f"Dzēsts. Palika {len(remaining)} {_spots_word(len(remaining))}.")
 
 
+# --- snowkite spots ----------------------------------------------------------------
+
+ADDSNOW_USAGE_LV = ("Uzraksti “/addsnowspot Nosaukums” (uz aizsaluša ezera: "
+                    "“/addsnowspot Nosaukums ezers”) un pēc tam atsūti atrašanās vietu "
+                    "(📎 → Location). Opcijas: sniegs=20 ledus=15 (cm), min=, max=, dirs=, model=.")
+LAKE_WORDS = {"ezers", "ezerā", "ezera", "lake"}
+NO_SNOW_SPOTS_LV = "Vēl nav neviena sniega kaita spota.\n" + ADDSNOW_USAGE_LV
+
+
+def _apply_snow_options(spot: SnowSpot, tokens: list, label: str) -> None:
+    """Snow-only options (sniegs=, ledus=, ezers=) plus the regular spot ones."""
+    rest = []
+    for token in tokens:
+        key, _, value = token.partition("=")
+        key = key.lower()
+        if key in ("sniegs", "snow"):
+            spot.min_snow_cm = max(0.0, float(value))
+        elif key in ("ledus", "ice"):
+            spot.min_ice_cm = max(0.0, float(value))
+        elif key in ("ezers", "lake"):
+            spot.lake = value.strip().lower() not in ("0", "ne", "no", "false", "nē")
+        else:
+            rest.append(token)
+    _apply_spot_options(spot, rest, label)
+
+
+def _split_snow_name(tokens: list) -> tuple:
+    """(name, lake_flag, kv_tokens) from “Nosaukums [ezers] [k=v …]”."""
+    kv = [t for t in tokens if "=" in t]
+    words = [t for t in tokens if "=" not in t]
+    lake = len(words) > 1 and words[-1].lower() in LAKE_WORDS
+    if lake:
+        words = words[:-1]
+    return " ".join(words).strip(), lake, kv
+
+
+async def cmd_snowspots(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    if msg is None:
+        return
+    settings = config.load_settings()
+    spots = config.load_snow_spots(settings)
+    if not spots:
+        await msg.reply_text(NO_SNOW_SPOTS_LV)
+        return
+    label = unit_label(settings.wind_unit)
+    text = "❄️ <b>Sniega kaita spoti</b>\n\n" + "\n".join(
+        describe_snow_spot(s, label, settings) for s in spots)
+    for part in split_message(text):
+        await msg.reply_html(part)
+
+
+async def cmd_addsnowspot(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    user = update.effective_user
+    if msg is None or user is None:
+        return
+    settings = config.load_settings()
+    if not await _can_edit_spots(update, context, settings):
+        return
+    raw = (msg.text or "").split(maxsplit=1)
+    try:
+        tokens = shlex.split(raw[1]) if len(raw) > 1 else []
+    except ValueError as exc:
+        await msg.reply_text(f"Neizdevās nolasīt: {exc}\n\n{ADDSNOW_USAGE_LV}")
+        return
+    if not tokens:
+        await msg.reply_text(ADDSNOW_USAGE_LV)
+        return
+    label = unit_label(settings.wind_unit)
+    spots = config.load_snow_spots(settings)
+    full_form = len(tokens) >= 3 and _is_float(tokens[1]) and _is_float(tokens[2])
+    if full_form:
+        name, lat, lon, opts = tokens[0].strip(), float(tokens[1]), float(tokens[2]), tokens[3:]
+        lake = any(t.lower() in LAKE_WORDS for t in opts)
+        opts = [t for t in opts if t.lower() not in LAKE_WORDS]
+    else:
+        name, lake, opts = _split_snow_name(tokens)
+        lat = lon = None
+    error = _validate_name(name)
+    if error:
+        await msg.reply_text(f"⚠️ {error}")
+        return
+    existing = _find_spot(spots, name)
+    if lat is None and (existing is None or not (opts or lake)):
+        # simple flow: wait for a shared location, options applied then
+        _pending_locations[(msg.chat_id, user.id)] = {
+            "name": name, "snow": True, "lake": lake, "options": opts,
+            "expires": datetime.now(timezone.utc) + LOCATION_WAIT,
+        }
+        where = "ezera vietu, kur startējat" if lake else "spota atrašanās vietu"
+        note = " (šāds spots jau ir — atjaunināšu tā vietu)" if existing else ""
+        await msg.reply_text(
+            f"Labi, “{name}”{note}! Tagad atsūti {where} šajā čatā: 📎 → Location.\n"
+            "Ja grupā es atrašanās vietu neredzu, izdari to pie manis privāti.")
+        return
+    lo, hi = config.UNIT_DEFAULT_RANGE[settings.wind_unit]
+    if existing is not None:
+        spot = SnowSpot.from_dict(existing.to_dict(), settings.wind_unit)
+    else:
+        spot = SnowSpot(name=name, lat=0.0, lon=0.0, min_wind=lo, max_wind=hi)
+    if lat is not None:
+        spot.lat, spot.lon = lat, lon
+    try:
+        if lake:
+            spot.lake = True
+        _apply_snow_options(spot, opts, label)
+        if not (-90 <= spot.lat <= 90 and -180 <= spot.lon <= 180):
+            raise ValueError("lat/lon ārpus robežām")
+    except ValueError as exc:
+        await msg.reply_text(f"⚠️ {exc}\n\n{ADDSNOW_USAGE_LV}")
+        return
+    if existing is not None:
+        spots[spots.index(existing)] = spot
+    else:
+        spots.append(spot)
+    config.save_snow_spots(spots)
+    prefix = "Atjaunināts: " if existing else "✅ Pievienots: "
+    await msg.reply_html(prefix + describe_snow_spot(spot, label, settings))
+
+
+async def _snow_location(msg, pending: dict) -> None:
+    if datetime.now(timezone.utc) > pending["expires"]:
+        await msg.reply_text("Laiks pagājis — sāc vēlreiz ar /addsnowspot Nosaukums.")
+        return
+    settings = config.load_settings()
+    label = unit_label(settings.wind_unit)
+    lo, hi = config.UNIT_DEFAULT_RANGE[settings.wind_unit]
+    spots = config.load_snow_spots(settings)
+    existing = _find_spot(spots, pending["name"])
+    if existing is not None:  # a new location for a known spot keeps its settings
+        spot = SnowSpot.from_dict(existing.to_dict(), settings.wind_unit)
+    else:
+        spot = SnowSpot(name=pending["name"], lat=0.0, lon=0.0, min_wind=lo, max_wind=hi)
+    spot.lat, spot.lon = round(msg.location.latitude, 5), round(msg.location.longitude, 5)
+    try:
+        if pending.get("lake"):
+            spot.lake = True
+        _apply_snow_options(spot, pending.get("options") or [], label)
+    except ValueError as exc:
+        await msg.reply_text(f"⚠️ {exc}\n\n{ADDSNOW_USAGE_LV}")
+        return
+    if existing is not None:
+        spots[spots.index(existing)] = spot
+    else:
+        spots.append(spot)
+    config.save_snow_spots(spots)
+    prefix = "Atjaunināts: " if existing else "✅ Pievienots: "
+    await msg.reply_html(prefix + describe_snow_spot(spot, label, settings))
+    await msg.reply_html(DIR_TEXT_LV.format(name=html.escape(spot.name)),
+                         reply_markup=_dir_keyboard(spot, snow_spot=True))
+
+
+async def cmd_delsnowspot(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    if msg is None:
+        return
+    settings = config.load_settings()
+    if not await _can_configure(update, context, settings):
+        return
+    raw = (msg.text or "").split(maxsplit=1)
+    if len(raw) < 2:
+        await msg.reply_text("Lietošana: /delsnowspot <nosaukums>")
+        return
+    name = raw[1].strip().strip('"').lower()
+    spots = config.load_snow_spots(settings)
+    remaining = [s for s in spots if s.name.lower() != name]
+    if len(remaining) == len(spots):
+        await msg.reply_text("Sniega spota ar tādu nosaukumu nav — /snowspots parādīs sarakstu.")
+        return
+    config.save_snow_spots(remaining)
+    await msg.reply_text(f"Dzēsts. Palika {len(remaining)} sniega {_spots_word(len(remaining))}.")
+
+
+async def cmd_ledus(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/ledus Nosaukums 22 — a measured ice thickness; “-” clears it."""
+    msg = update.effective_message
+    if msg is None:
+        return
+    settings = config.load_settings()
+    if not await _can_edit_spots(update, context, settings):
+        return
+    usage = "Lietošana: /ledus Nosaukums 22 (cm, izmērīts šodien) — vai “/ledus Nosaukums -”, lai dzēstu."
+    args = list(context.args or [])
+    if len(args) < 2:
+        await msg.reply_text(usage)
+        return
+    value, name = args[-1].replace(",", "."), " ".join(args[:-1]).strip().strip('"')
+    spots = config.load_snow_spots(settings)
+    spot = _find_spot(spots, name)
+    if spot is None or not spot.lake:
+        await msg.reply_text("Neatradu tādu ezera sniega spotu — /snowspots parādīs sarakstu.")
+        return
+    if value == "-":
+        spot.ice_cm, spot.ice_date = None, ""
+    else:
+        try:
+            spot.ice_cm = float(value)
+        except ValueError:
+            await msg.reply_text(usage)
+            return
+        if not 0 <= spot.ice_cm <= 300:
+            await msg.reply_text("Ledus biezumam jābūt 0–300 cm.")
+            return
+        spot.ice_date = _today(settings).isoformat()
+    config.save_snow_spots(spots)
+    await msg.reply_html("🧊 Saglabāts: " + describe_snow_spot(spot, unit_label(settings.wind_unit),
+                                                             settings))
+
+
+async def cmd_sniegs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    if msg is None:
+        return
+    settings = config.load_settings()
+    spots = config.load_snow_spots(settings)
+    if not spots:
+        await msg.reply_text(NO_SNOW_SPOTS_LV)
+        return
+    try:
+        await context.bot.send_chat_action(
+            chat_id=msg.chat_id, action=ChatAction.TYPING,
+            message_thread_id=msg.message_thread_id if msg.is_topic_message else None)
+    except TelegramError:
+        pass
+    results = await snow.gather_snow_results(spots, settings)
+    now = datetime.now(timezone.utc)
+    for r in results:
+        r.windows = clip_past(r.windows, now)
+    for part in split_message(build_snow_digest(results, settings)):
+        await msg.reply_html(part)
+
+
 # --- manage menu (buttons) --------------------------------------------------------
 
 async def cmd_manage(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1025,6 +1270,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await _cb_dir_open(query, context, settings, data[len("dir_open:"):])
     elif data.startswith("dir:"):
         await _cb_dir_toggle(query, context, settings, data[len("dir:"):])
+    elif data.startswith("sdir:"):
+        await _cb_dir_toggle(query, context, settings, data[len("sdir:"):], snow_spot=True)
     elif data.startswith("sub:"):
         await _cb_sub_toggle(query, context, settings, data[len("sub:"):])
     elif data.startswith("wadd:"):
@@ -1148,14 +1395,15 @@ async def _cb_dir_open(query, context, settings, name: str) -> None:
         pass
 
 
-async def _cb_dir_toggle(query, context, settings, payload: str) -> None:
+async def _cb_dir_toggle(query, context, settings, payload: str,
+                         snow_spot: bool = False) -> None:
     name, _, action = payload.rpartition(":")
     if not name:
         await query.answer()
         return
     if not await _cb_can_edit_spots(query, context, settings):
         return
-    spots = config.load_spots(settings)
+    spots = config.load_snow_spots(settings) if snow_spot else config.load_spots(settings)
     spot = _find_spot(spots, name)
     if spot is None:
         await query.answer("Spots nav atrasts.", show_alert=True)
@@ -1163,11 +1411,14 @@ async def _cb_dir_toggle(query, context, settings, payload: str) -> None:
     if action == "done":
         await query.answer("Saglabāts.")
         label = unit_label(settings.wind_unit)
-        keyboard = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("⬅️ Atpakaļ uz sarakstu", callback_data="manage")]])
+        if snow_spot:
+            text, keyboard = "✅ " + describe_snow_spot(spot, label, settings), None
+        else:
+            text = "✅ " + describe_spot(spot, label)
+            keyboard = InlineKeyboardMarkup(
+                [[InlineKeyboardButton("⬅️ Atpakaļ uz sarakstu", callback_data="manage")]])
         try:
-            await query.edit_message_text("✅ " + describe_spot(spot, label),
-                                          parse_mode=ParseMode.HTML, reply_markup=keyboard)
+            await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         except BadRequest:
             pass
         return
@@ -1182,10 +1433,13 @@ async def _cb_dir_toggle(query, context, settings, payload: str) -> None:
         toggles = toggles_from_sectors(spot.good_directions)
         toggles[index % 8] = not toggles[index % 8]
         spot.good_directions = sectors_from_toggles(toggles, spot.good_directions)
-    config.save_spots(spots)
+    if snow_spot:
+        config.save_snow_spots(spots)
+    else:
+        config.save_spots(spots)
     await query.answer()
     try:
-        await query.edit_message_reply_markup(_dir_keyboard(spot))
+        await query.edit_message_reply_markup(_dir_keyboard(spot, snow_spot))
     except BadRequest:
         pass
 
@@ -1817,16 +2071,42 @@ def _daily_text(results: list, settings, extra: "str | None" = None) -> str:
     return digest
 
 
-def _morning_text(results: list, settings, recap: "Recap | None") -> "str | None":
+def _morning_text(results: list, settings, recap: "Recap | None",
+                  snow_text: str = "") -> "str | None":
     """One chat's morning message, or None when the chat should hear nothing.
 
     With post_when_no_wind off, a morning with nothing rideable sends no
     forecast at all — but if anyone rode yesterday, their recap still goes
     out on its own, so a session the forecast missed is never swallowed.
+    snow_text is the snowkite section; it is empty unless a snowkite spot has
+    a window today, and on its own is enough for a morning post.
     """
+    extra = "\n\n".join(p for p in (snow_text, recap.to_html() if recap else "") if p)
     if any_windows(results) or settings.post_when_no_wind:
-        return _daily_text(results, settings, extra=recap.to_html() if recap else None)
+        return _daily_text(results, settings, extra=extra or None)
+    if snow_text:
+        if settings.daily_greeting:
+            return html.escape(settings.daily_greeting) + "\n\n" + extra
+        return extra
     return recap.to_html() if recap else None
+
+
+async def _morning_snow(settings, robust: bool = False) -> str:
+    """Today's snowkite section for the morning post; '' when no snowkite spot
+    has enough snow (and ice) and wind today — or when anything fails, so the
+    water forecast never pays for it."""
+    try:
+        spots = config.load_snow_spots(settings)
+        if not spots:
+            return ""
+        results = await snow.gather_snow_results(spots, settings, robust=robust)
+    except Exception:  # noqa: BLE001
+        log.exception("snowkite forecast failed, leaving it out of the morning post")
+        return ""
+    now = datetime.now(ZoneInfo(settings.timezone))
+    for r in results:
+        r.windows = clip_to_day(r.windows, now)
+    return build_snow_digest(results, settings, day_span=1, header=False, windy_only=True)
 
 
 async def cmd_testdigest(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1848,15 +2128,16 @@ async def cmd_testdigest(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         pass
     results = today_windows(await gather_results(spots, settings), settings)
     recap, recap_status = await build_woo_section(settings, update_records=False)
+    snow_text = await _morning_snow(settings)
     sub = config.find_subscription(msg.chat_id, thread_id)
     if sub is not None:
         results = _filter_results(results, sub)
-    body = _morning_text(results, settings, recap)
+    body = _morning_text(results, settings, recap, snow_text)
     if body is None:
         intro = ("ℹ️ Tests — šodien īstā ikdienas ziņa NEtiktu sūtīta (nav braucama "
                  "vēja, un vakar neviens nebrauca). Saturs būtu šāds:")
         body = _daily_text(results, settings)
-    elif any_windows(results) or settings.post_when_no_wind:
+    elif any_windows(results) or settings.post_when_no_wind or snow_text:
         intro = "ℹ️ Tests — šādi izskatās šī čata ikdienas ziņa:"
     else:
         intro = ("ℹ️ Tests — šodien nav braucama vēja, tāpēc ziņā būtu tikai "
@@ -1894,13 +2175,14 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     config.record_forecast(_today(settings).isoformat(),
                            {r.spot.name: bool(r.windows) for r in results if not r.error})
     recap, _ = await build_woo_section(settings, update_records=True)
+    snow_text = await _morning_snow(settings, robust=True)
     cache: dict = {}
     maps: dict = {}
     for sub in subs:
         key = tuple(sorted(n.lower() for n in sub.spots))
         filtered = _filter_results(results, sub)
         if key not in cache:
-            text = _morning_text(filtered, settings, recap)
+            text = _morning_text(filtered, settings, recap, snow_text)
             cache[key] = split_message(text) if text else []
             # the picture only when there is wind to show; a recap-only morning stays text
             wants_map = settings.digest_map and text and any_windows(filtered)
@@ -2001,6 +2283,11 @@ def bot_commands(settings) -> list:
         BotCommand("addspot", "pievienot spotu (nosaukums + vieta)"),
         BotCommand("manage", "spotu pārvaldība (adminiem)"),
         BotCommand("testdigest", "izmēģināt ikdienas ziņu (adminiem)"),
+        BotCommand("sniegs", "sniega kaita prognoze"),
+        BotCommand("snowspots", "sniega kaita spoti"),
+        BotCommand("addsnowspot", "pievienot sniega kaita spotu"),
+        BotCommand("ledus", "ziņot izmērīto ledus biezumu"),
+        BotCommand("delsnowspot", "dzēst sniega kaita spotu (adminiem)"),
         BotCommand("records", "lēcienu rekordu tabula"),
         BotCommand("riders", "braucēju pārvaldība (adminiem)"),
         BotCommand("woorider", "pievienot WOO braucēju (adminiem)"),
@@ -2110,6 +2397,11 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("addspot", cmd_addspot))
     app.add_handler(CommandHandler("delspot", cmd_delspot))
     app.add_handler(CommandHandler("manage", cmd_manage))
+    app.add_handler(CommandHandler("sniegs", cmd_sniegs))
+    app.add_handler(CommandHandler("snowspots", cmd_snowspots))
+    app.add_handler(CommandHandler("addsnowspot", cmd_addsnowspot))
+    app.add_handler(CommandHandler("delsnowspot", cmd_delsnowspot))
+    app.add_handler(CommandHandler("ledus", cmd_ledus))
     app.add_handler(CommandHandler("testdigest", cmd_testdigest))
     app.add_handler(CommandHandler("records", cmd_records))
     app.add_handler(CommandHandler("riders", cmd_riders))

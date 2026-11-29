@@ -49,7 +49,8 @@ async def fetch_hours(client: httpx.AsyncClient, spot, days: int, unit: str = "m
     params = {
         "latitude": spot.lat,
         "longitude": spot.lon,
-        "hourly": "wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation",
+        "hourly": "wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation,"
+                  "temperature_2m,snow_depth",
         "wind_speed_unit": unit,
         "timezone": "auto",
         "forecast_days": max(1, min(int(days), 7)),
@@ -79,13 +80,18 @@ async def fetch_hours(client: httpx.AsyncClient, spot, days: int, unit: str = "m
         tz = ZoneInfo(data["timezone"])
         hourly = data["hourly"]
         points = []
-        rain_values = hourly.get("precipitation") or [0] * len(hourly["time"])
-        for stamp, speed, gust, direction, rain in zip(
+        count = len(hourly["time"])
+        rain_values = hourly.get("precipitation") or [0] * count
+        temps = hourly.get("temperature_2m") or [None] * count
+        snow = hourly.get("snow_depth") or [None] * count  # metres
+        for stamp, speed, gust, direction, rain, temp, depth in zip(
             hourly["time"],
             hourly["wind_speed_10m"],
             hourly["wind_gusts_10m"],
             hourly["wind_direction_10m"],
             rain_values,
+            temps,
+            snow,
         ):
             if speed is None or direction is None:
                 continue
@@ -95,10 +101,39 @@ async def fetch_hours(client: httpx.AsyncClient, spot, days: int, unit: str = "m
                 gusts=float(gust) if gust is not None else float(speed),
                 direction=float(direction),
                 rain=float(rain or 0),
+                temp=float(temp) if temp is not None else None,
+                snow_depth=float(depth) * 100 if depth is not None else None,
             ))
         return points
     except (KeyError, ValueError) as exc:
         raise ForecastError(f"unexpected Open-Meteo response: {exc!r}") from exc
+
+
+async def fetch_daily_temps(client: httpx.AsyncClient, spot, days: int,
+                            past_days: int = 92) -> list:
+    """[(date, mean °C)] from `past_days` ago through the forecast — the input
+    of the lake-ice estimate. Mean = (max + min) / 2."""
+    params = {
+        "latitude": spot.lat,
+        "longitude": spot.lon,
+        "daily": "temperature_2m_max,temperature_2m_min",
+        "timezone": "auto",
+        "past_days": past_days,
+        "forecast_days": max(1, min(int(days), 7)),
+    }
+    try:
+        response = await client.get(API_URL, params=params, timeout=20)
+        response.raise_for_status()
+        daily = response.json()["daily"]
+        out = []
+        for stamp, hi, lo in zip(daily["time"], daily["temperature_2m_max"],
+                                 daily["temperature_2m_min"]):
+            if hi is None or lo is None:
+                continue
+            out.append((datetime.fromisoformat(stamp).date(), (float(hi) + float(lo)) / 2))
+        return out
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        raise ForecastError(f"Open-Meteo daily temperatures failed: {exc!r}") from exc
 
 
 async def fetch_hours_metno(client: httpx.AsyncClient, spot, days: int,
@@ -138,12 +173,14 @@ async def fetch_hours_metno(client: httpx.AsyncClient, spot, days: int,
             gust = details.get("wind_speed_of_gust", speed)
             rain = ((entry["data"].get("next_1_hours") or {})
                     .get("details", {}).get("precipitation_amount", 0))
+            temp = details.get("air_temperature")
             points.append(HourPoint(
                 time=when,
                 speed=float(speed) * factor,
                 gusts=float(gust) * factor,
                 direction=float(direction),
                 rain=float(rain or 0),
+                temp=float(temp) if temp is not None else None,
             ))
         return points
     except (KeyError, ValueError) as exc:

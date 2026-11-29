@@ -27,6 +27,8 @@ class HourPoint:
     gusts: float            # gust speed at 10 m
     direction: float        # meteorological: degrees the wind blows FROM
     rain: float = 0.0       # precipitation for the hour, mm
+    temp: "float | None" = None        # air temperature at 2 m, °C
+    snow_depth: "float | None" = None  # snow on the ground, cm
 
 
 @dataclass
@@ -39,6 +41,9 @@ class Window:
     direction: float        # circular mean over the window
     rain_mm: float = 0.0    # total precipitation over the window
     foil_only: bool = False  # too light for the spot, enough for a foil kite
+    temp: "float | None" = None     # mean air temperature over the window, °C
+    snow_cm: "float | None" = None  # thinnest snow cover during the window, cm
+    ice_cm: "float | None" = None   # lake ice that day (snowkite spots on a lake)
 
     @property
     def hours(self) -> float:
@@ -74,6 +79,14 @@ DRY_MM_PER_HOUR = 0.5  # up to this average intensity still counts as "dry"
 def dry_windows(windows: list, mm_per_hour: float = DRY_MM_PER_HOUR) -> list:
     """Windows without meaningful rain; a light drizzle does not count."""
     return [w for w in windows if w.rain_mm <= mm_per_hour * w.hours]
+
+
+def warm_windows(windows: list, min_temp: "float | None") -> list:
+    """Drop windows whose mean temperature is `min_temp` °C or colder — no
+    water kiting in a frost. Windows without temperature data stay."""
+    if min_temp is None:
+        return windows
+    return [w for w in windows if w.temp is None or w.temp > min_temp]
 
 
 def compass(deg: float) -> str:
@@ -185,6 +198,8 @@ def _rideable(point: HourPoint, spot, day_start: int, day_end: int,
 
 
 def _window_from(segment: list) -> Window:
+    temps = [p.temp for p in segment if p.temp is not None]
+    snow = [p.snow_depth for p in segment if p.snow_depth is not None]
     return Window(
         start=segment[0].time,
         end=segment[-1].time + timedelta(hours=1),
@@ -193,6 +208,9 @@ def _window_from(segment: list) -> Window:
         max_gust=max(p.gusts for p in segment),
         direction=circular_mean([p.direction for p in segment]),
         rain_mm=sum(p.rain for p in segment),
+        temp=sum(temps) / len(temps) if temps else None,
+        # a gap in the snow data counts as no snow: never promise what we can't see
+        snow_cm=min(snow) if len(snow) == len(segment) else None,
     )
 
 

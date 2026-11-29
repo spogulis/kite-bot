@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .analysis import DIRECTION_SECTORS, Window, clip_to_day
+from .analysis import DIRECTION_SECTORS, Window, clip_to_day, warm_windows
 from .config import UNIT_LABELS, Settings, Spot
 
 TELEGRAM_LIMIT = 4000  # hard limit is 4096; keep headroom
@@ -35,6 +35,7 @@ class SpotResult:
     windows: list = field(default_factory=list)
     error: "str | None" = None
     points: list = field(default_factory=list)  # the hourly forecast the windows came from
+    ice: "dict | None" = None  # snowkite lake spots: {date: estimated ice cm}
 
 
 def any_windows(results: list) -> bool:
@@ -43,9 +44,11 @@ def any_windows(results: list) -> bool:
 
 def today_windows(results: list, settings: Settings) -> list:
     """Same results with only today's windows kept (spot-local calendar day,
-    in the digest timezone). The daily digest is deliberately today-only."""
+    in the digest timezone). The daily digest is deliberately today-only, and
+    skips windows at or below daily_min_temp (no water kiting in a frost)."""
     now = datetime.now(ZoneInfo(settings.timezone))
-    return [SpotResult(spot=r.spot, windows=clip_to_day(r.windows, now), error=r.error)
+    return [SpotResult(spot=r.spot, error=r.error,
+                       windows=warm_windows(clip_to_day(r.windows, now), settings.daily_min_temp))
             for r in results]
 
 
@@ -149,6 +152,88 @@ def build_digest(results: list, settings: Settings, title: str = "Kaita prognoze
             lines.append("— braucama vēja nav")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
+
+
+SNOW_TITLE_LV = "Sniega kaita prognoze"
+SNOW_SECTION_LV = "❄️ <b>Sniega kaits</b>"
+NO_SNOW_LV = "Nevienā sniega kaita spotā šobrīd nav braucamu apstākļu."
+ICE_WARNING_LV = ("🧊 Ledus biezums ir aprēķins no gaisa temperatūrām, ja nav mērīts — "
+                  "pirms iziešanas uz ezera pārbaudi ledu pats!")
+
+
+def _cm(value: float) -> str:
+    return f"{round(value)} cm"
+
+
+def format_snow_window(w: Window, label: str, spot) -> str:
+    line = format_window(w, label)
+    if w.snow_cm is not None:
+        line += f" · ❄️ {_cm(w.snow_cm)}"
+    if w.ice_cm is not None:
+        measured = bool(getattr(spot, "ice_date", "")) and w.start.date().isoformat() == spot.ice_date
+        line += f" · 🧊 {'' if measured else '~'}{_cm(w.ice_cm)}"
+    return line
+
+
+def snow_reason(result: SpotResult, settings: Settings) -> str:
+    """Why a snowkite spot has no window: snow first, then ice, then wind."""
+    from .snow import min_ice, min_snow  # snow imports messages; keep it lazy
+
+    spot = result.spot
+    depths = [p.snow_depth for p in result.points if p.snow_depth is not None]
+    need_snow = min_snow(spot, settings)
+    if not depths:
+        return "— prognozē nav sniega datu"
+    if max(depths) < need_snow:
+        return f"— par maz sniega ({_cm(max(depths))}, vajag {_cm(need_snow)})"
+    if spot.lake:
+        days = {p.time.date() for p in result.points}
+        ice = [v for d, v in (result.ice or {}).items() if d in days]
+        need_ice = min_ice(spot, settings)
+        if not ice or max(ice) < need_ice:
+            have = f"~{_cm(max(ice))}, " if ice else ""
+            return f"— ledus par plānu ({have}vajag {_cm(need_ice)})"
+    return "— braucama vēja nav"
+
+
+def build_snow_digest(results: list, settings: Settings, day_span: "int | None" = None,
+                      header: bool = True, windy_only: bool = False) -> str:
+    """The snowkite counterpart of build_digest. With windy_only (the morning
+    post) spots without a window are left out and an empty result is ''."""
+    label = unit_label(settings.wind_unit)
+    span = settings.forecast_days if day_span is None else day_span
+    if windy_only:
+        results = [r for r in results if r.windows]
+        if not results:
+            return ""
+    blocks = ([f"❄️🪁 <b>{SNOW_TITLE_LV}</b> · {_days_lv(span)}"] if header
+              else [SNOW_SECTION_LV])
+    if not any(r.windows for r in results):
+        blocks.append(NO_SNOW_LV)
+    for r in results:
+        lines = [f"<b>{html.escape(r.spot.name)}</b>" + (" · 🧊 ezers" if r.spot.lake else "")]
+        if r.error:
+            lines.append("⚠️ prognozi šobrīd neizdevās iegūt")
+        elif r.windows:
+            lines.extend(format_snow_window(w, label, r.spot) for w in r.windows)
+        else:
+            lines.append(snow_reason(r, settings))
+        blocks.append("\n".join(lines))
+    if any(w.ice_cm is not None for r in results for w in r.windows):
+        blocks.append(ICE_WARNING_LV)
+    return "\n\n".join(blocks)
+
+
+def describe_snow_spot(spot, label: str, settings: Settings) -> str:
+    from .snow import min_ice, min_snow
+
+    text = describe_spot(spot, label) + f" · ❄️ ≥{_cm(min_snow(spot, settings))}"
+    if spot.lake:
+        text += f" · 🧊 ezers, ledus ≥{_cm(min_ice(spot, settings))}"
+        if spot.ice_cm is not None and spot.ice_date:
+            day = datetime.fromisoformat(spot.ice_date)
+            text += f" (mērīts {_cm(spot.ice_cm)} {day:%d.%m})"
+    return text
 
 
 def split_message(text: str, limit: int = TELEGRAM_LIMIT) -> list:

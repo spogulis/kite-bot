@@ -5,6 +5,7 @@
 - data/spots.yaml: the spot list, editable via /addspot & /delspot or by hand.
 - data/subscriptions.json: chats that receive the daily digest.
 - data/forecast_log.json: which spots each morning's digest found wind at.
+- data/snow_spots.yaml: snowkite spots, a separate list from the water spots.
 
 Wind speeds (spot thresholds, messages, forecast requests) all use the unit
 configured as `wind_unit`.
@@ -32,6 +33,7 @@ FORECAST_LOG_FILE = DATA_DIR / "forecast_log.json"
 FORECAST_LOG_DAYS = 7
 SESSIONS_FILE = DATA_DIR / "sessions.json"
 HISTORY_FILE = DATA_DIR / "history.json"
+SNOW_SPOTS_FILE = DATA_DIR / "snow_spots.yaml"
 
 # Wind units supported by Open-Meteo's wind_speed_unit parameter.
 UNIT_LABELS = {"kn": "kn", "ms": "m/s", "kmh": "km/h", "mph": "mph"}
@@ -158,6 +160,66 @@ def _safe_model(value) -> str:
         return ""
 
 
+SNOW_SPOTS_HEADER = """\
+# Snowkite spots — a separate list from spots.yaml; the bot rewrites this file
+# on /addsnowspot, /delsnowspot and /ledus. Same wind fields as spots.yaml, plus:
+#   lake: true for a frozen lake — then ice is required as well as snow.
+#   min_snow_cm / min_ice_cm: per-spot overrides of the config.yaml defaults.
+#   ice_cm + ice_date: last measured ice thickness (/ledus); the estimate
+#     continues from it instead of starting from open water.
+"""
+
+
+@dataclass
+class SnowSpot(Spot):
+    """A snowkite spot. Rideable only on a thick enough snow cover, and on a
+    frozen lake only once the ice holds as well."""
+    lake: bool = False
+    min_snow_cm: "float | None" = None  # None = settings.snow_min_depth_cm
+    min_ice_cm: "float | None" = None   # None = settings.snow_min_ice_cm
+    ice_cm: "float | None" = None       # last measured thickness
+    ice_date: str = ""                  # ISO date of that measurement
+
+    @classmethod
+    def from_dict(cls, raw: dict, unit: str = "ms") -> "SnowSpot":
+        base = Spot.from_dict(raw, unit)
+
+        def opt(key):
+            value = raw.get(key)
+            return None if value is None or value == "" else float(value)
+
+        return cls(**base.__dict__, lake=bool(raw.get("lake", False)),
+                   min_snow_cm=opt("min_snow_cm"), min_ice_cm=opt("min_ice_cm"),
+                   ice_cm=opt("ice_cm"), ice_date=str(raw.get("ice_date") or ""))
+
+    def to_dict(self) -> dict:
+        out = super().to_dict()
+        out["lake"] = self.lake
+        for key in ("min_snow_cm", "min_ice_cm", "ice_cm"):
+            if getattr(self, key) is not None:
+                out[key] = getattr(self, key)
+        if self.ice_date:
+            out["ice_date"] = self.ice_date
+        return out
+
+
+def load_snow_spots(settings: "Settings | None" = None) -> list:
+    """No file = no snowkite spots (unlike spots.yaml, no examples are created)."""
+    if not SNOW_SPOTS_FILE.exists():
+        return []
+    settings = settings or load_settings()
+    raw = yaml.safe_load(SNOW_SPOTS_FILE.read_text(encoding="utf-8")) or []
+    if not isinstance(raw, list):
+        raise SystemExit(f"{SNOW_SPOTS_FILE} must contain a list of spots")
+    return [SnowSpot.from_dict(item, settings.wind_unit) for item in raw]
+
+
+def save_snow_spots(spots: list) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    body = yaml.safe_dump([s.to_dict() for s in spots], sort_keys=False, allow_unicode=True)
+    SNOW_SPOTS_FILE.write_text(SNOW_SPOTS_HEADER + body, encoding="utf-8")
+
+
 def default_spots(unit: str) -> list:
     lo, hi = UNIT_DEFAULT_RANGE[unit]
     return [
@@ -187,6 +249,10 @@ class Settings:
     default_model: str = "best_match"  # weather model unless a spot overrides it
     default_cell: str = "land"  # forecast grid cell for newly added spots: land|sea|nearest
     digest_map: bool = False  # morning digest as a map picture (text kept in its caption)
+    # the daily (water) kite post skips windows this cold or colder, °C; None = off
+    daily_min_temp: "float | None" = -1.0
+    snow_min_depth_cm: float = 20.0  # snow cover a snowkite spot needs
+    snow_min_ice_cm: float = 15.0    # ice a frozen-lake snowkite spot needs
     # Telegram Mini App (see README "Mini App"). Port 0 keeps the web server off.
     webapp_port: int = 0
     webapp_host: str = "0.0.0.0"
@@ -250,6 +316,11 @@ def load_settings() -> Settings:
         raise SystemExit(f"config.yaml default_cell must be land, sea or nearest, "
                          f"got {s.default_cell!r}")
     s.digest_map = bool(raw.get("digest_map", s.digest_map))
+    if "daily_min_temp" in raw:
+        value = raw["daily_min_temp"]
+        s.daily_min_temp = None if value in (None, "", False, "off") else float(value)
+    s.snow_min_depth_cm = max(0.0, float(raw.get("snow_min_depth_cm", s.snow_min_depth_cm)))
+    s.snow_min_ice_cm = max(0.0, float(raw.get("snow_min_ice_cm", s.snow_min_ice_cm)))
     _parse_webapp(raw, s)
     return s
 
