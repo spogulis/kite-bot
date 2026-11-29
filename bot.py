@@ -84,6 +84,11 @@ def main() -> None:
     app.job_queue.run_daily(handlers.daily_job, time=post_time, name="daily-digest")
     # once, a minute after start: fill the riders' progress chart if it has no past yet
     app.job_queue.run_once(handlers.history_job, when=60, name="history-backfill")
+    from kitebot import hapush
+    ha = hapush.ha_settings()
+    if ha:
+        app.job_queue.run_repeating(hapush.ha_job, interval=ha[2] * 60, first=30, name="ha-push")
+        log.info("Home Assistant push every %d min to %s", ha[2], ha[0])
     log.info(
         "starting: daily digest at %s (%s), %d spot(s) configured",
         settings.daily_post_time, settings.timezone, len(config.load_spots()),

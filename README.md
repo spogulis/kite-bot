@@ -258,6 +258,22 @@ Config stays in `./config.yaml`, mutable state (spots, subscriptions) in
 `tmux` for testing) — the bot is a single long-running process, no open ports
 needed (it uses Telegram long-polling).
 
+## Home Assistant (optional)
+
+With `HA_URL` and `HA_TOKEN` in `.env` the bot runs the `/check` forecast every
+`HA_PUSH_MINUTES` (default 30, minimum 5) and writes it to Home Assistant:
+
+| Entity | State | Main attributes |
+|---|---|---|
+| `sensor.kite_<spot>` | wind now, in `wind_unit` | `gusts`, `direction`, `direction_deg`, `verdict` (`now` / `today` / `foil` / `later` / `none`), `rideable_now`, `next_window`, `windows_today`, `windows` |
+| `sensor.kite_spots` | spots rideable today | `rideable_today`, `verdicts`, `entities` |
+
+`<spot>` is the spot name folded to ASCII (`Mērsrags (ezers)` → `mersrags_ezers`).
+States go through `POST /api/states`, which HA does not keep across its own
+restarts; they come back on the next push. A failed push is logged and never
+stops the bot. Make a dedicated token in HA (profile → Security → Long-lived
+access tokens) rather than reusing another service's.
+
 ## Mini App (optional)
 
 A Telegram Mini App — a web page that opens inside Telegram — puts the bot's
