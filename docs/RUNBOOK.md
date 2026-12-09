@@ -36,6 +36,7 @@ A chat app whose compose uses `kitebot-mcp` as an external network: start kite-b
 | LiveTrack never posts | Mailbox not set, wrong app password, or invite from another sender | `docker compose logs kitebot \| grep -i livetrack`; check `LIVETRACK_SENDERS`; test with `/livetrack <link>` |
 | Log: "needs an access code" | LiveTrack access code set in Garmin Connect | Remove the code |
 | Post appears, map stays empty | Garmin changed its LiveTrack JSON | Logs show `poll failed`; update `livetrack.py` (docs/ASSUMPTIONS.md) |
+| Kite session tracked but not posted, log "not within 2 km of a spot" | Spot missing or its pin far from the launch | Add/move the spot (`/addspot`, Mini App editor) or raise `livetrack_spot_km` |
 | Non-kite activities posted | `livetrack_activities: []`, or Garmin's type contains the word | Set `livetrack_activities: [kite]`; check types with `docker compose exec kitebot python -m kitebot.livetrack inspect` |
 | Kite session not posted, log "gives no activity type" | Garmin's reply has no type field the bot knows | Run the inspect command, add the field to `_TYPE_KEYS` in `livetrack.py`; meanwhile `livetrack_activities: []` |
 | Map shows "Kļūda 404" | Mini App before 2026-12-09 fix read Telegram's `tgWebAppData` as part of the id | Update; the session file must also exist in `data/livetrack/` |

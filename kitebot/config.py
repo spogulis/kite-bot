@@ -198,6 +198,7 @@ class Settings:
     livetrack_names: list = field(default_factory=list)  # Garmin display names; empty = any
     # words in Garmin's activity type; LiveTrack reports kiteboarding as OTHER. [] = all
     livetrack_activities: list = field(default_factory=lambda: ["kite", "other"])
+    livetrack_spot_km: float = 2.0  # post only once the track is this close to a spot; 0 = anywhere
 
 
 _SHORT_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
@@ -263,6 +264,10 @@ def load_settings() -> Settings:
         raise SystemExit("config.yaml livetrack_chats must be a list of chat ids") from exc
     s.livetrack_pin = bool(raw.get("livetrack_pin", s.livetrack_pin))
     s.livetrack_names = [str(x).strip() for x in raw.get("livetrack_names") or [] if str(x).strip()]
+    try:
+        s.livetrack_spot_km = max(0.0, float(raw.get("livetrack_spot_km", s.livetrack_spot_km)))
+    except (TypeError, ValueError) as exc:
+        raise SystemExit("config.yaml livetrack_spot_km must be a number (km)") from exc
     if "livetrack_activities" in raw:
         s.livetrack_activities = [str(x).strip().lower() for x in raw["livetrack_activities"] or []
                                   if str(x).strip()]

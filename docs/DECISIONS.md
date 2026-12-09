@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-09 · LiveTrack also needs the track near a configured spot (2 km)
+`OTHER` alone would post yoga, strength or any uncommon sport. The bot already knows the kite
+spots, so a session posts only once a track point is within `livetrack_spot_km` of one; the spot
+name goes in the message. Supersedes the "near-a-spot check rejected" note below. Rejected: speed
+or on-water heuristics (need coastline data or minutes of track), Garmin Connect's activity API
+(needs the user's Garmin password).
+
 ## 2026-12-09 · Default activity filter is [kite, other]
 A real Fenix 7 Kiteboarding session arrived with `activityType: OTHER`; LiveTrack has no kite
 type. Accepting OTHER also lets other uncommon sports through, which is better than never posting

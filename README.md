@@ -404,7 +404,11 @@ Setup:
 - Auto Start sends LiveTrack for **every** activity. Only sessions whose Garmin
   activity type contains a word from `livetrack_activities` (default
   `[kite, other]`) are posted; others are dropped. LiveTrack has no kite type:
-  a Fenix Kiteboarding activity arrives as `OTHER`, running as `RUNNING` and so on. If Garmin names no type
+  a Fenix Kiteboarding activity arrives as `OTHER`, running as `RUNNING` and so on.
+  Because `OTHER` covers many sports, a session is also posted only once its track
+  comes within `livetrack_spot_km` (2 km) of a spot in `data/spots.yaml`; the post
+  names that spot. Until then it is tracked quietly. `livetrack_spot_km: 0` posts
+  anywhere (use it to test at home). If Garmin names no type
   for a session, it is not posted either (log warning). `livetrack_activities: []`
   posts everything.
 - To try it privately first: `livetrack_chats: [<your user id from /id>]`, then

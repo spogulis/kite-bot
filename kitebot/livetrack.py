@@ -522,7 +522,9 @@ def map_markup(settings, chat_id: int, bot_username: "str | None", rec: dict, do
 
 
 def start_text(rec: dict) -> str:
-    return f"📍 <b>{html.escape(rec.get('name') or DEFAULT_NAME_LV)}</b> ir uz ūdens — dzīvā atrašanās vieta"
+    where = f" · {html.escape(rec['spot'])}" if rec.get("spot") else ""
+    return (f"📍 <b>{html.escape(rec.get('name') or DEFAULT_NAME_LV)}</b> ir uz ūdens{where}"
+            " — dzīvā atrašanās vieta")
 
 
 def end_text(rec: dict) -> str:
@@ -530,7 +532,8 @@ def end_text(rec: dict) -> str:
     points = rec.get("points") or []
     if len(points) < 2:
         return f"🏁 <b>{name}</b> beidza LiveTrack"
-    return f"🏁 <b>{name}</b> pabeidza: {summary_lv(points)}"
+    where = f" ({html.escape(rec['spot'])})" if rec.get("spot") else ""
+    return f"🏁 <b>{name}</b> pabeidza{where}: {summary_lv(points)}"
 
 
 async def _post(bot, settings, rec: dict) -> None:
@@ -611,13 +614,24 @@ def _is_over(rec: dict, info: dict, saw_end: bool, now_ms: int) -> bool:
     return now_ms - last > STALE_END_S * 1000
 
 
+def nearest_spot(points: list, spots: list) -> "tuple | None":
+    """(spot name, km) of the configured spot closest to any point of the track."""
+    best = None
+    for p in points[-500:]:
+        for spot in spots:
+            km = haversine_m(p, [0, spot.lat, spot.lon]) / 1000
+            if best is None or km < best[1]:
+                best = (spot.name, km)
+    return best
+
+
 def name_allowed(settings, name: str) -> bool:
     allowed = [n.casefold() for n in settings.livetrack_names]
     return not allowed or name.casefold() in allowed
 
 
 async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
-                       now_ms: "int | None" = None) -> None:
+                       now_ms: "int | None" = None, spots: "list | None" = None) -> None:
     """One round for one live session: new points, first post, pins, end."""
     now_ms = now_ms or int(time.time() * 1000)
     sid, token = rec["id"], rec["token"]
@@ -678,7 +692,21 @@ async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
             rec["ended"] = True
             rec["error"] = "activity unknown"
             return
-        log.info("LiveTrack %s is %s: posted", sid, "/".join(rec["types"]) or "any activity")
+        if settings.livetrack_spot_km > 0:
+            near = nearest_spot(rec["points"], config.load_spots(settings) if spots is None else spots)
+            if near is None or near[1] > settings.livetrack_spot_km:
+                if not rec.get("far_logged"):
+                    rec["far_logged"] = True
+                    log.info("LiveTrack %s: not within %g km of a spot (nearest: %s), waiting",
+                             sid, settings.livetrack_spot_km,
+                             f"{near[0]} {near[1]:.1f} km" if near else "none")
+                if _is_over(rec, info, saw_end, now_ms):
+                    rec["ended"] = True
+                    rec["error"] = "not at a spot"
+                return
+            rec["spot"] = near[0]
+        log.info("LiveTrack %s is %s at %s: posted", sid, "/".join(rec["types"]) or "any activity",
+                 rec.get("spot") or "any place")
         rec["posted"] = True
         await _post(bot, settings, rec)
     await _move_pins(bot, settings, rec)

@@ -40,6 +40,8 @@ day_end_hour: 20
 # livetrack_names: []        # Garmin display names allowed; empty = anyone whose link arrives
 # livetrack_activities: [kite, other]  # post only when Garmin's activity type contains one
                              # of these words; LiveTrack reports kiteboarding as OTHER; [] = all
+# livetrack_spot_km: 2       # …and only once the track is this close to a spot in
+                             # data/spots.yaml; 0 = anywhere (e.g. to test at home)
 # livetrack_chats: [12345678]   # tip: your own user id (/id) to test in private first
 
 # Telegram user ids that may edit spots and (un)subscribe chats, wherever they

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from kitebot import config, livetrack
-from kitebot.config import Settings, Subscription
+from kitebot.config import Settings, Spot, Subscription
 
 SID = "0b6f3a2c-1d2e-4f50-8a9b-0c1d2e3f4a5b"
 TOKEN = "AbC123xyz"
@@ -22,6 +22,8 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "SUBSCRIPTIONS_FILE", tmp_path / "subscriptions.json")
     monkeypatch.setattr(livetrack, "LIVETRACK_DIR", tmp_path / "livetrack")
+    # one spot where the fake tracks ride, so the near-a-spot check passes by default
+    monkeypatch.setattr(config, "load_spots", lambda settings=None: [Spot("Pludmale", 57.0, 24.0)])
     return tmp_path
 
 
@@ -411,6 +413,7 @@ def test_poll_any_activity_when_filter_empty():
     bot, garmin = FakeBot(), FakeGarmin()
     garmin.info["types"] = ["running"]
     rec = livetrack.add_session(SID, TOKEN, "mail")
+    garmin.batches.append(([[2_000, 57.0, 24.0, None]], False))
     run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1], livetrack_activities=[]),
                                garmin, rec, now_ms=10_000))
     assert bot.log[0][0] == "send"
@@ -500,3 +503,51 @@ def test_client_1008_raises_ended():
 
     with pytest.raises(livetrack.Ended):
         run(go())
+
+
+# --- near a spot -------------------------------------------------------------------
+
+def test_nearest_spot():
+    spots = [Spot("A", 57.0, 24.0), Spot("B", 57.5, 24.0)]
+    name, km = livetrack.nearest_spot([[0, 57.45, 24.0, None]], spots)
+    assert name == "B" and 5.5 < km < 5.6
+    assert livetrack.nearest_spot([], spots) is None
+
+
+def test_poll_waits_until_near_a_spot_then_posts_with_its_name():
+    bot, garmin = FakeBot(), FakeGarmin()
+    garmin.info["types"] = ["other"]
+    rec = livetrack.add_session(SID, TOKEN, "mail", now=1)
+    settings = Settings(livetrack_chats=[-1])
+    garmin.batches.append(([[2_000, 56.9, 24.1, None]], False))   # ~12 km away: at home
+    run(livetrack.poll_session(bot, settings, garmin, rec, now_ms=10_000))
+    assert bot.log == [] and not rec["ended"]
+    garmin.batches.append(([[3_000, 57.005, 24.0, None]], False))  # arrived at the spot
+    run(livetrack.poll_session(bot, settings, garmin, rec, now_ms=10_000))
+    assert bot.log[0][0] == "send" and "Pludmale" in bot.log[0][2] and rec["spot"] == "Pludmale"
+
+
+def test_poll_never_near_a_spot_never_posts():
+    bot, garmin = FakeBot(), FakeGarmin()
+    garmin.info["types"] = ["other"]
+    rec = livetrack.add_session(SID, TOKEN, "mail", now=1)
+    garmin.batches.append(([[2_000, 56.9, 24.1, None]], False))
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]), garmin, rec, now_ms=10_000))
+    garmin.info["end"] = 5_000
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]), garmin, rec, now_ms=10_000))
+    assert rec["ended"] and rec["error"] == "not at a spot" and bot.log == []
+
+
+def test_poll_spot_check_off():
+    bot, garmin = FakeBot(), FakeGarmin()
+    rec = livetrack.add_session(SID, TOKEN, "mail")
+    garmin.batches.append(([[2_000, 56.9, 24.1, None]], False))
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1], livetrack_spot_km=0),
+                               garmin, rec, now_ms=10_000))
+    assert bot.log[0][0] == "send" and "·" not in bot.log[0][2]
+
+
+def test_end_text_names_the_spot():
+    rec = {"name": "Rūdis", "spot": "Pludmale",
+           "points": [[0, 57.0, 24.0, 2.0], [300_000, 57.01, 24.0, 10.0]]}
+    assert livetrack.end_text(rec).startswith("🏁 <b>Rūdis</b> pabeidza (Pludmale): 1,1 km")
