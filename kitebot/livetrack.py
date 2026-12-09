@@ -51,6 +51,7 @@ MAX_POINTS = 20000          # ~28 h at one point per 5 s
 STALE_END_S = 3 * 3600      # no new point for this long and Garmin says nothing: call it over
 GONE_AFTER_FAILS = 10       # this many polls in a row with 404/410 or no session: over
 LIVE_FOREVER = 0x7FFFFFFF   # Telegram live_period: until stopped
+UNKNOWN_TYPE_WARN_ROUNDS = 30  # ~10 min at 20 s: only then a warning
 UNKNOWN_TYPE_ROUNDS = 3     # rounds to wait for Garmin to name the activity before giving up on posting
 KEEP_SESSIONS = 50          # newest session files kept; older ones are deleted
 
@@ -720,9 +721,11 @@ async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
         if ok is None:
             rec["unknown_rounds"] = rec.get("unknown_rounds", 0) + 1
             if rec["unknown_rounds"] == UNKNOWN_TYPE_ROUNDS:
-                log.warning("LiveTrack %s: Garmin gives no activity type, so it is not posted "
-                            "(livetrack_activities: [] posts every session). Run "
-                            "`python -m kitebot.livetrack inspect` to see its reply.", sid)
+                log.info("LiveTrack %s: no track points (so no activity type) yet; waiting", sid)
+            elif rec["unknown_rounds"] == UNKNOWN_TYPE_WARN_ROUNDS:
+                log.warning("LiveTrack %s: still no activity type after %d rounds, not posted. "
+                            "`python -m kitebot.livetrack inspect` shows Garmin's reply "
+                            "(points empty = watch not sending yet).", sid, rec["unknown_rounds"])
             if not _is_over(rec, info, saw_end, now_ms):
                 return
             rec["ended"] = True
