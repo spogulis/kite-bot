@@ -329,6 +329,42 @@ def public_view(rec: dict, since: int = 0) -> dict:
     }
 
 
+def parse_since(text: str) -> dict:
+    """"<id>:<ms>,<id>:<ms>" from the map page: what it already has per rider."""
+    out = {}
+    for part in (text or "").split(",")[:200]:
+        sid, _, t = part.partition(":")
+        if SESSION_ID_RE.fullmatch(sid) and t.isdigit():
+            out[sid.lower()] = int(t)
+    return out
+
+
+def map_view(since: "dict | None" = None, tz: str = "Europe/Riga",
+             now: "datetime | None" = None) -> dict:
+    """Everyone on one map: sessions that were posted (passed the activity and
+    spot checks) and are live, or ended today. `since` maps session id to the
+    last point the page has; those riders get only newer points, new riders
+    their whole track."""
+    since = since or {}
+    from zoneinfo import ZoneInfo
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(ZoneInfo(tz))
+    day_start = int(local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
+    riders = []
+    for rec in all_sessions():
+        points = rec.get("points") or []
+        if not rec.get("posted") or not points:
+            continue
+        if rec.get("ended") and points[-1][0] < day_start:
+            continue
+        view = public_view(rec, since.get(rec["id"], 0))
+        view["spot"] = rec.get("spot") or ""
+        view["last"] = points[-1]
+        riders.append(view)
+    riders.sort(key=lambda r: (r["ended"], -r["last"][0]))
+    return {"riders": riders, "now": int(now.timestamp() * 1000)}
+
+
 def summary_row(rec: dict) -> dict:
     points = rec.get("points") or []
     return {"id": rec["id"], "name": rec.get("name") or DEFAULT_NAME_LV,

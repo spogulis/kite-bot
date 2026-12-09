@@ -13,7 +13,8 @@ Live install: a clone on the home server, run with Docker Compose by its owner.
 | HA sensors on | `HA_URL`, `HA_TOKEN` in `.env` (dedicated long-lived token) |
 | Re-read rider history | admin `/backfill [months]` (up to 24, ~2 min per month) |
 | LiveTrack on | `LIVETRACK_IMAP_HOST/USER/PASSWORD` in `.env` (dedicated mailbox, app password), restart; that address as a LiveTrack contact in Garmin Connect |
-| Follow a LiveTrack by hand | admin `/livetrack <link>`; `/livetrack` lists live ones, `/livetrack stop` ends them |
+| Follow a LiveTrack by hand | admin `/livetrack <link>`; `/livetrack list` shows live ones, `/livetrack stop` ends them |
+| A new rider wants to join | they send `/livetrack` to the bot and follow the steps (Garmin Connect contact + Auto Start); nothing to do on the server unless `livetrack_names` is set |
 | Bump cloudflared | change the pinned tag in `compose.yaml`, `docker compose up -d` |
 
 Backup: `data/` and `config.yaml`.

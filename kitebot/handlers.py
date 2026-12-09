@@ -84,8 +84,8 @@ HELP_LV = """\
 /backfill 12 — ielādēt braucēju vēsturi progresa grafikam (adminiem)
 
 <b>LiveTrack</b>
-/livetrack &lt;saite&gt; — rādīt Garmin LiveTrack čatā un kartē (adminiem)
-/livetrack — aktīvās sesijas · /livetrack stop — beigt
+/livetrack — kā parādīties Live kartē (Garmin) + karte
+/livetrack &lt;saite&gt; · list · stop — sekot saitei, aktīvās, beigt (adminiem)
 
 /id — čata un lietotāja ID
 
@@ -2010,7 +2010,7 @@ def bot_commands(settings) -> list:
         BotCommand("woorider", "pievienot WOO braucēju (adminiem)"),
         BotCommand("surfrider", "pievienot Surfr braucēju (adminiem)"),
         BotCommand("setrecord", "labot braucēja rekordu (adminiem)"),
-        BotCommand("livetrack", "Garmin LiveTrack čatā un kartē (adminiem)"),
+        BotCommand("livetrack", "Live karte: kā pievienoties ar Garmin"),
         BotCommand("backfill", "ielādēt braucēju vēsturi grafikam (adminiem)"),
         BotCommand("delspot", "dzēst spotu"),
         BotCommand("id", "čata un lietotāja ID"),
@@ -2093,6 +2093,41 @@ async def cmd_backfill(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 # --- Garmin LiveTrack ---------------------------------------------------------------
 
+def livetrack_help_lv(settings) -> str:
+    """How a rider gets onto the live map: only Garmin Connect settings."""
+    from . import livetrack
+    ms = livetrack.mail_settings()
+    if ms is None:
+        return "📍 LiveTrack vēl nav ieslēgts (adminam: README \"LiveTrack\")."
+    lines = [
+        "📍 <b>Kā parādīties Live kartē</b>",
+        "",
+        "Vajag Garmin pulksteni un telefonu kabatā (LiveTrack sūta caur telefonu).",
+        "1. Garmin Connect lietotnē: <b>LiveTrack</b> → kontakti → pievieno",
+        f"   <code>{html.escape(ms.user)}</code>",
+        "2. Ieslēdz <b>Automātiska sākšana</b> (Auto Start).",
+        "3. Neliec LiveTrack piekļuves kodu.",
+        "",
+        "Kad sāksi aktivitāti pie kāda no spotiem, čatā parādīsies ziņa un tu būsi "
+        "kopējā kartē. Skriešana, riteņbraukšana un citas aktivitātes netiek rādītas.",
+    ]
+    if settings.livetrack_names:
+        lines += ["", "⚠️ Rāda tikai šos Garmin vārdus, lūdz adminu pievienot arī tavu "
+                      "(livetrack_names): " + html.escape(", ".join(settings.livetrack_names))]
+    return "\n".join(lines)
+
+
+def livetrack_map_markup(settings, chat_id: int, bot_username: "str | None"):
+    """Button to the all-riders map, or None without a Mini App."""
+    if chat_id > 0 and settings.webapp_url:
+        return InlineKeyboardMarkup([[InlineKeyboardButton(
+            "🗺 Live karte", web_app=WebAppInfo(url=f"{settings.webapp_url}/#/live"))]])
+    link = webapp_link(settings, bot_username)
+    if link is None:
+        return None
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🗺 Live karte", url=f"{link}?startapp=live")]])
+
+
 LIVETRACK_USAGE_LV = ("Atsūti Garmin LiveTrack saiti: /livetrack https://livetrack.garmin.com/session/…/token/…\n"
                       "Labāk privātā čatā ar botu — saite ļauj sekot līdz sesijas beigām.")
 
@@ -2103,17 +2138,18 @@ async def cmd_livetrack(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if msg is None:
         return
     settings = config.load_settings()
+    args = context.args or []
+    if not args:  # anyone: how to join, plus the live map button
+        await msg.reply_html(livetrack_help_lv(settings),
+                             reply_markup=livetrack_map_markup(settings, msg.chat_id, context.bot.username))
+        return
     if not await _can_configure(update, context, settings):
         return
-    args = context.args or []
     live = [r for r in livetrack.all_sessions() if not r.get("ended")]
-    if not args:
-        if not live:
-            await msg.reply_text("Nav aktīvu LiveTrack sesiju.\n\n" + LIVETRACK_USAGE_LV)
-            return
+    if args[0].lower() == "list":
         lines = [f"📍 {r.get('name') or livetrack.DEFAULT_NAME_LV}: {len(r['points'])} punkti"
-                 for r in live]
-        await msg.reply_text("\n".join(lines))
+                 + ("" if r.get("posted") else " (gaida spotu/aktivitāti)") for r in live]
+        await msg.reply_text("\n".join(lines) or "Nav aktīvu LiveTrack sesiju.")
         return
     if args[0].lower() == "stop":
         client_bot = context.bot

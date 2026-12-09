@@ -541,7 +541,7 @@
     }
     view.innerHTML = seg("rtab", [["records", "Rekordi"], ["progress", "Progress"], ["latest", "Pēdējās"]], state.ridersTab)
       + ridersBody(state.riders)
-      + '<a class="card live-link" href="#/live">📍 LiveTrack braucieni kartē ›</a>';
+      + '<a class="card live-link" href="#/live">📍 Live karte: kas šobrīd uz ūdens ›</a>';
   }
 
   // --- spot editor (map + compass) -------------------------------------------------
@@ -807,9 +807,17 @@
     drawEditor(state.editAdmin, state.editUnit);
   }
 
-  // --- Garmin LiveTrack map ----------------------------------------------------------
+  // --- Garmin LiveTrack: every rider on one map ---------------------------------------
 
   const LIVE_POLL_MS = 10000;
+  const RIDER_COLORS = ["#E8622C", "#22709A", "#2E9E5B", "#9B4DCA", "#C2185B", "#D4A017", "#00897B", "#6D4C41"];
+  const ENDED_COLOR = "#8A99A6";
+
+  function riderColor(id) {
+    let h = 0;
+    for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return RIDER_COLORS[h % RIDER_COLORS.length];
+  }
 
   function stopLive() {
     if (state.live && state.live.timer) clearTimeout(state.live.timer);
@@ -830,87 +838,146 @@
     if (s < 3600) return `pirms ${Math.round(s / 60)} min`;
     return clock(ms);
   }
+  const kmh = (ms) => `${Math.round(ms * 3.6)} km/h`;
 
-  async function renderLiveList(ticket) {
-    title.textContent = "LiveTrack";
-    const data = await api("api/live");
-    if (ticket !== state.ticket) return;
-    if (!data.sessions.length) {
-      view.innerHTML = '<p class="msg">Vēl nav neviena LiveTrack brauciena.</p>';
-      return;
-    }
-    view.innerHTML = '<div class="card live-list">' + data.sessions.map((s) => {
-      const d = new Date(s.start);
-      return `<a class="row" href="#/live/${esc(s.id)}"><span>${s.ended ? "🏁" : "📍"} ${esc(s.name)}</span>`
-        + `<span class="sub">${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${clock(s.start)}</span></a>`;
-    }).join("") + "</div>";
+  function riderStyle(info) {
+    const color = info.ended ? ENDED_COLOR : riderColor(info.id);
+    return { color, weight: info.ended ? 3 : 4, opacity: info.ended ? 0.6 : 0.95,
+      dashArray: info.ended ? "6 6" : null };
   }
 
-  function liveStats(data) {
-    const pts = state.live.points;
-    const last = pts[pts.length - 1];
-    const now = last && last[3] != null ? `${Math.round(last[3] * 3.6)} km/h` : "—";
-    const top = data.max_speed ? `${Math.round(data.max_speed * 3.6)} km/h` : "—";
-    const status = data.ended ? "🏁 beidzās" : (last ? `📍 ${ago(last[0])}` : "gaida pirmo punktu…");
-    return `<div class="live-stats">`
-      + `<div><b>${dec(data.distance_m / 1000)} km</b><span>attālums</span></div>`
-      + `<div><b>${duration(data.duration_s)}</b><span>laiks</span></div>`
-      + `<div><b>${now}</b><span>tagad</span></div>`
-      + `<div><b>${top}</b><span>max</span></div></div>`
-      + `<p class="sub live-status">${status}</p>`;
-  }
-
-  function drawLive(data, first) {
+  // add the new points of each rider in `data` to the map
+  function mergeRiders(data) {
     const live = state.live;
-    const pts = live.points.map((p) => [p[1], p[2]]);
-    document.getElementById("live-stats").innerHTML = liveStats(data);
-    if (!pts.length) return;
-    live.line.setLatLngs(pts);
-    const last = pts[pts.length - 1];
-    if (!live.marker) {
-      live.marker = L.circleMarker(last, { radius: 8, color: "#FBFBF8", weight: 3,
-        fillColor: "#E8622C", fillOpacity: 1 }).addTo(state.map);
-    } else {
-      live.marker.setLatLng(last);
+    for (const r of data.riders) {
+      let e = live.riders.get(r.id);
+      if (!e) {
+        const st = riderStyle(r);
+        e = {
+          points: [], info: r,
+          line: L.polyline([], st).addTo(state.map),
+          marker: L.circleMarker([0, 0], { radius: 8, color: "#FBFBF8", weight: 3,
+            fillColor: st.color, fillOpacity: 1 })
+            .bindTooltip(esc(r.name), { permanent: true, direction: "top", offset: [0, -8] }),
+        };
+        live.riders.set(r.id, e);
+      }
+      if (e.info.ended !== r.ended) {
+        const st = riderStyle(r);
+        e.line.setStyle(st);
+        e.marker.setStyle({ fillColor: st.color });
+      }
+      e.info = r;
+      e.points = e.points.concat(r.points);
+      if (!e.points.length) continue;
+      e.line.setLatLngs(e.points.map((p) => [p[1], p[2]]));
+      const last = e.points[e.points.length - 1];
+      e.marker.setLatLng([last[1], last[2]]);
+      if (!state.map.hasLayer(e.marker)) e.marker.addTo(state.map);
     }
-    if (first) state.map.fitBounds(live.line.getBounds(), { padding: [30, 30], maxZoom: 15 });
-    else if (live.follow && !data.ended) state.map.panTo(last);
   }
 
-  async function renderLive(ticket, id) {
-    title.textContent = "LiveTrack";
-    back.hidden = false;
-    if (tg && tg.BackButton) tg.BackButton.show();
-    const [data] = await Promise.all([api(`api/live/${encodeURIComponent(id)}`), loadLeaflet()]);
+  function boundsOf(ids) {
+    const pts = [];
+    ids.forEach((id) => {
+      const e = state.live.riders.get(id);
+      if (e) e.points.forEach((p) => pts.push([p[1], p[2]]));
+    });
+    return pts.length ? L.latLngBounds(pts) : null;
+  }
+
+  function fitRiders(ids) {
+    const b = boundsOf(ids);
+    if (b) state.map.fitBounds(b, { padding: [30, 30], maxZoom: 15 });
+  }
+
+  function livePanel() {
+    const live = state.live;
+    const riders = [...live.riders.values()].filter((e) => e.points.length)
+      .sort((a, b) => (a.info.ended - b.info.ended) || (b.info.last[0] - a.info.last[0]));
+    const spots = [...new Set(riders.map((e) => e.info.spot).filter(Boolean))];
+    const chip = (act, label, extra, on) =>
+      `<button class="lchip${on ? " on" : ""}" data-act="${act}"${extra}>${esc(label)}</button>`;
+    document.getElementById("live-spots").innerHTML = riders.length
+      ? chip("live-all", "Visi", "", !live.focus && !live.spot)
+        + spots.map((s) => chip("live-spot", `📍 ${s}`, ` data-spot="${esc(s)}"`, live.spot === s)).join("")
+      : "";
+    document.getElementById("live-riders").innerHTML = riders.length
+      ? '<div class="card live-list">' + riders.map((e) => {
+        const i = e.info, last = e.points[e.points.length - 1];
+        const color = i.ended ? ENDED_COLOR : riderColor(i.id);
+        const now = i.ended
+          ? `🏁 ${dec(i.distance_m / 1000)} km · ${duration(i.duration_s)}${i.max_speed ? ` · max ${kmh(i.max_speed)}` : ""}`
+          : `${last[3] != null ? kmh(last[3]) : "—"} · ${dec(i.distance_m / 1000)} km · ${ago(last[0])}`;
+        return `<a class="row${live.focus === i.id ? " on" : ""}" data-act="live-rider" data-id="${esc(i.id)}">`
+          + `<span><i class="dot" style="background:${color}"></i>${esc(i.name)}`
+          + `${i.spot ? ` <span class="sub">· ${esc(i.spot)}</span>` : ""}</span>`
+          + `<span class="sub">${now}</span></a>`;
+      }).join("") + "</div>"
+      : '<p class="msg">Šobrīd neviens nav uz ūdens. Kad kāds sāks ar LiveTrack, viņš parādīsies šeit.</p>';
+  }
+
+  function liveAction(act, el) {
+    const live = state.live;
+    if (!live) return;
+    if (act === "live-rider") {
+      live.focus = el.dataset.id; live.spot = null; live.follow = true;
+      fitRiders([live.focus]);
+    } else if (act === "live-spot") {
+      live.spot = el.dataset.spot; live.focus = null; live.follow = false;
+      fitRiders([...live.riders.values()].filter((e) => e.info.spot === live.spot).map((e) => e.info.id));
+    } else if (act === "live-all") {
+      live.spot = null; live.focus = null; live.follow = false;
+      fitRiders([...live.riders.keys()]);
+    }
+    livePanel();
+  }
+
+  async function renderLive(ticket, focus) {
+    title.textContent = "Live karte";
+    const since = "";
+    const [data, spotList] = await Promise.all([
+      api(`api/live/map?since=${since}`), api("api/spots").catch(() => ({ spots: [] })), loadLeaflet()]);
     if (ticket !== state.ticket) return;
-    title.textContent = data.name;
-    view.innerHTML = '<div id="map" class="map live-map"></div><div id="live-stats" class="card"></div>'
-      + '<label class="toggle live-follow"><input type="checkbox" id="follow" checked> Sekot pēdējam punktam</label>';
+    view.innerHTML = '<div id="map" class="map live-map"></div>'
+      + '<div id="live-spots" class="live-spots"></div><div id="live-riders"></div>';
     state.map = L.map("map");
-    state.map.setView([57, 24], 7);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(state.map);
-    state.live = {
-      id, ticket, points: data.points, follow: true, timer: null, marker: null,
-      line: L.polyline([], { color: "#22709A", weight: 4, opacity: 0.9 }).addTo(state.map),
-    };
-    drawLive(data, true);
+    const spotPts = (spotList.spots || []).map((s) => {
+      L.circleMarker([s.lat, s.lon], { radius: 5, color: "#5B6873", weight: 1, fillColor: "#9CC9DE",
+        fillOpacity: 0.9 }).bindTooltip(esc(s.name)).addTo(state.map);
+      return [s.lat, s.lon];
+    });
+    state.live = { ticket, riders: new Map(), focus: null, spot: null, follow: false, timer: null };
+    mergeRiders(data);
+    const live = state.live;
+    if (focus && live.riders.has(focus)) { live.focus = focus; live.follow = true; fitRiders([focus]); }
+    else if (live.riders.size) fitRiders([...live.riders.keys()]);
+    else if (spotPts.length) state.map.fitBounds(spotPts, { padding: [30, 30], maxZoom: 11 });
+    else state.map.setView([57, 24], 7);
+    state.map.on("dragstart", () => { if (state.live) state.live.follow = false; });
+    livePanel();
     const tick = async () => {
-      const live = state.live;
-      if (!live || live.ticket !== state.ticket) return;
+      const cur = state.live;
+      if (!cur || cur.ticket !== state.ticket) return;
       try {
-        const since = live.points.length ? live.points[live.points.length - 1][0] : 0;
-        const more = await api(`api/live/${encodeURIComponent(id)}?since=${since}`);
-        if (state.live !== live) return;
-        const firstPoints = !live.points.length && more.points.length;
-        live.points = live.points.concat(more.points);
-        drawLive(more, firstPoints);
-        if (more.ended) return;
+        const have = [...cur.riders.entries()]
+          .map(([id, e]) => `${id}:${e.points.length ? e.points[e.points.length - 1][0] : 0}`).join(",");
+        const more = await api(`api/live/map?since=${encodeURIComponent(have)}`);
+        if (state.live !== cur) return;
+        mergeRiders(more);
+        const f = cur.focus && cur.riders.get(cur.focus);
+        if (f && cur.follow && !f.info.ended && f.points.length) {
+          const p = f.points[f.points.length - 1];
+          state.map.panTo([p[1], p[2]]);
+        }
+        livePanel();
       } catch (err) { /* offline for a moment: try again next tick */ }
-      if (state.live === live) live.timer = setTimeout(tick, LIVE_POLL_MS);
+      if (state.live === cur) cur.timer = setTimeout(tick, LIVE_POLL_MS);
     };
-    if (!data.ended) state.live.timer = setTimeout(tick, LIVE_POLL_MS);
+    live.timer = setTimeout(tick, LIVE_POLL_MS);
   }
 
   // --- navigation ----------------------------------------------------------------
@@ -925,7 +992,7 @@
     // Telegram may append its own "&tgWebAppData=…" to the address: take the id only
     const live = /^#\/live\/([0-9a-fA-F-]{8,64})/.exec(hash);
     if (live) return { page: "live", name: live[1] };
-    if (hash.startsWith("#/live")) return { page: "livelist" };
+    if (hash.startsWith("#/live")) return { page: "live", name: null };
     if (hash.startsWith("#/edit/")) return { page: "edit", name: decodeURIComponent(hash.slice(7)) };
     return { page: "forecast" };
   }
@@ -938,9 +1005,9 @@
     const ticket = ++state.ticket;
     const { page, name } = currentPage();
     const tab = page === "spot" || page === "edit" ? "forecast"
-      : page === "live" || page === "livelist" ? "riders" : page;
+      : page === "live" ? "riders" : page;
     tabs.forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
-    if (page !== "spot" && page !== "edit" && page !== "live") {
+    if (page !== "spot" && page !== "edit") {
       back.hidden = true;
       if (tg && tg.BackButton) tg.BackButton.hide();
     }
@@ -948,7 +1015,7 @@
     if (state.map) { state.map.remove(); state.map = null; state.marker = null; }
     if (page !== "edit") state.edit = null;
     const cached = { profile: state.profile, riders: state.riders, route: null, edit: null,
-      live: null, livelist: null }[page]
+      live: null }[page]
       ?? state.cache[state.day];
     if (!cached) view.innerHTML = '<p class="msg">Ielādē…</p>';
     try {
@@ -957,7 +1024,6 @@
       if (page === "riders") { await renderRiders(ticket); return; }
       if (page === "edit") { await renderEditor(ticket, name); return; }
       if (page === "live") { await renderLive(ticket, name); return; }
-      if (page === "livelist") { await renderLiveList(ticket); return; }
       const data = await load(state.day);
       if (ticket !== state.ticket) return;  // a newer tap already took over
       if (page === "spot") renderSpot(data, name);
@@ -984,7 +1050,8 @@
       const who = action.dataset.name;
       if (state.hidden.has(who)) state.hidden.delete(who); else state.hidden.add(who);
       render();
-    } else if (/^(min|max)-(dec|inc)$|^spot-/.test(act)) editorAction(act);
+    } else if (act.startsWith("live-")) liveAction(act, action);
+    else if (/^(min|max)-(dec|inc)$|^spot-/.test(act)) editorAction(act);
     else profileAction(act, action);
   });
   view.addEventListener("input", (event) => {
@@ -996,7 +1063,6 @@
   });
   view.addEventListener("change", (event) => {
     const id = event.target.id;
-    if (id === "follow") { if (state.live) state.live.follow = event.target.checked; return; }
     if (id === "dry") state.dry = event.target.checked;
     else if (id === "windy") {
       state.windyOnly = event.target.checked;
@@ -1028,6 +1094,7 @@
     // ?startapp=live_<session id> opens that LiveTrack map (group chat buttons)
     const live = start && /^live_([0-9a-fA-F-]{8,64})$/.exec(start);
     if (live && !location.hash.startsWith("#/")) location.hash = `#/live/${live[1]}`;
+    if (start === "live" && !location.hash.startsWith("#/")) location.hash = "#/live";
   }
   render();
 })();

@@ -770,6 +770,17 @@ async def handle_live_list(request: web.Request) -> web.Response:
     return _json({"sessions": [livetrack.summary_row(r) for r in livetrack.all_sessions()[:20]]})
 
 
+async def handle_live_map(request: web.Request) -> web.Response:
+    """Every rider live now or out today, for the one shared map."""
+    auth = await _authorize(request)
+    if isinstance(auth, web.Response):
+        return auth
+    settings, _ = auth
+    from . import livetrack
+    return _json(livetrack.map_view(livetrack.parse_since(request.query.get("since", "")),
+                                    settings.timezone))
+
+
 async def handle_live(request: web.Request) -> web.Response:
     """One session's track; `since` (ms) sends only newer points, so the map
     page can ask every few seconds."""
@@ -836,6 +847,7 @@ def build_app(token: str, access, *, cache: "ForecastCache | None" = None,
     app.router.add_get("/api/profile", handle_profile_get)
     app.router.add_post("/api/profile", handle_profile_post)
     app.router.add_get("/api/live", handle_live_list)
+    app.router.add_get("/api/live/map", handle_live_map)   # before {sid}, which would match "map"
     app.router.add_get("/api/live/{sid}", handle_live)
     app.router.add_get("/healthz", handle_health)
     app.router.add_static("/static", STATIC_DIR)

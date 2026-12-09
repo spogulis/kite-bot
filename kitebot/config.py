@@ -194,7 +194,7 @@ class Settings:
     webapp_short_name: str = ""  # BotFather /newapp short name, for t.me/<bot>/<name> links
     # Garmin LiveTrack (see README "LiveTrack"); the mailbox itself is in .env.
     livetrack_chats: list = field(default_factory=list)  # empty = subscribed group chats
-    livetrack_pin: bool = True    # also a moving Telegram live-location pin
+    livetrack_pin: bool = False   # also a moving Telegram live-location pin (the Mini App map has it)
     livetrack_names: list = field(default_factory=list)  # Garmin display names; empty = any
     # words in Garmin's activity type; LiveTrack reports kiteboarding as OTHER. [] = all
     livetrack_activities: list = field(default_factory=lambda: ["kite", "other"])

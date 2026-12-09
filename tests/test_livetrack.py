@@ -229,7 +229,7 @@ def run(coro):
 
 
 def test_poll_round_posts_moves_and_finishes():
-    settings = Settings(livetrack_chats=[-100])
+    settings = Settings(livetrack_chats=[-100], livetrack_pin=True)
     bot, garmin = FakeBot(), FakeGarmin()
     rec = livetrack.add_session(SID, TOKEN, "mail", now=1)
     now = 10_000
@@ -252,11 +252,12 @@ def test_poll_round_posts_moves_and_finishes():
     assert sum(1 for e in bot.log if e[0] == "send") == 1
 
 
-def test_poll_without_pin_setting():
+def test_poll_without_pin_by_default():
+    assert Settings().livetrack_pin is False
     bot, garmin = FakeBot(), FakeGarmin()
     rec = livetrack.add_session(SID, TOKEN, "chat")
     garmin.batches.append(([[2_000, 57.0, 24.0, None]], False))
-    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1], livetrack_pin=False),
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]),
                                garmin, rec, now_ms=10_000))
     assert [e[0] for e in bot.log] == ["send"]
 
@@ -551,3 +552,93 @@ def test_end_text_names_the_spot():
     rec = {"name": "Rūdis", "spot": "Pludmale",
            "points": [[0, 57.0, 24.0, 2.0], [300_000, 57.01, 24.0, 10.0]]}
     assert livetrack.end_text(rec).startswith("🏁 <b>Rūdis</b> pabeidza (Pludmale): 1,1 km")
+
+
+# --- everyone on one map ------------------------------------------------------------
+
+def _stored(sid, points, posted=True, ended=False, spot="Pludmale", name="Rūdis"):
+    rec = livetrack.add_session(sid, TOKEN, "mail")
+    rec.update(points=points, posted=posted, ended=ended, spot=spot, name=name)
+    livetrack.save(rec)
+    return rec
+
+
+def test_map_view_shows_posted_live_and_todays_only():
+    from datetime import datetime, timezone
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)          # 15:00 in Riga
+    today = int(datetime(2026, 6, 1, 9, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    yesterday = today - 24 * 3600 * 1000
+    _stored("aaaaaaaa-0001", [[today, 57.0, 24.0, 5.0]], name="Live")
+    _stored("aaaaaaaa-0002", [[today, 57.0, 24.0, None]], ended=True, name="Done today")
+    _stored("aaaaaaaa-0003", [[yesterday, 57.0, 24.0, None]], ended=True, name="Yesterday")
+    _stored("aaaaaaaa-0004", [[today, 57.0, 24.0, None]], posted=False, name="Filtered")
+    _stored("aaaaaaaa-0005", [], name="No points")
+    names = [r["name"] for r in livetrack.map_view(now=now)["riders"]]
+    assert names == ["Live", "Done today"]
+    assert TOKEN not in json.dumps(livetrack.map_view(now=now))
+
+
+def test_map_view_since_per_rider():
+    _stored("aaaaaaaa-0001", [[1000, 57.0, 24.0, None], [2000, 57.1, 24.0, None]], name="A")
+    _stored("aaaaaaaa-0002", [[1500, 57.0, 24.0, None]], name="B")
+    from datetime import datetime, timezone
+    now = datetime.fromtimestamp(3, tz=timezone.utc)
+    got = {r["name"]: r["points"] for r in
+           livetrack.map_view(livetrack.parse_since("aaaaaaaa-0001:1000"), now=now)["riders"]}
+    assert got == {"A": [[2000, 57.1, 24.0, None]], "B": [[1500, 57.0, 24.0, None]]}
+
+
+def test_parse_since_ignores_junk():
+    assert livetrack.parse_since("AAAAAAAA-0001:5,bad:1,../x:2,aaaaaaaa-0002:x,") == {"aaaaaaaa-0001": 5}
+
+
+def test_help_text_shows_the_bot_address(monkeypatch):
+    from kitebot import handlers
+    for k in ("LIVETRACK_IMAP_HOST", "LIVETRACK_IMAP_USER", "LIVETRACK_IMAP_PASSWORD"):
+        monkeypatch.delenv(k, raising=False)
+    assert "nav ieslēgts" in handlers.livetrack_help_lv(Settings())
+    monkeypatch.setenv("LIVETRACK_IMAP_HOST", "imap.example.com")
+    monkeypatch.setenv("LIVETRACK_IMAP_USER", "kitebot@example.com")
+    monkeypatch.setenv("LIVETRACK_IMAP_PASSWORD", "secret-app-password")
+    text = handlers.livetrack_help_lv(Settings(livetrack_names=["Anna"]))
+    assert "<code>kitebot@example.com</code>" in text and "secret" not in text and "Anna" in text
+
+
+def test_live_map_button():
+    from kitebot import handlers
+    s = Settings(webapp_url="https://kite.example.com", webapp_short_name="prognoze")
+    assert handlers.livetrack_map_markup(s, 42, "Bot").inline_keyboard[0][0].web_app.url \
+        == "https://kite.example.com/#/live"
+    assert handlers.livetrack_map_markup(s, -100, "Bot").inline_keyboard[0][0].url \
+        == "https://t.me/Bot/prognoze?startapp=live"
+    assert handlers.livetrack_map_markup(Settings(), -100, "Bot") is None
+
+
+def test_live_map_api():
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from kitebot import webapp
+    from tests.test_webapp import TOKEN as BOT_TOKEN, signed
+
+    import time as _time
+    t = int(_time.time() * 1000)
+    _stored("aaaaaaaa-0001", [[t, 57.0, 24.0, 4.0]], name="Rūdis")
+
+    async def allowed(user_id, settings):
+        return True
+
+    async def go():
+        app = webapp.build_app(BOT_TOKEN, allowed, settings_loader=Settings)
+        async with TestClient(TestServer(app)) as client:
+            hdr = {webapp.INIT_DATA_HEADER: signed()}
+            full = await (await client.get("/api/live/map", headers=hdr)).json()
+            more = await (await client.get(f"/api/live/map?since=aaaaaaaa-0001:{t}",
+                                           headers=hdr)).json()
+            anon = (await client.get("/api/live/map")).status
+            return full, more, anon
+
+    full, more, anon = run(go())
+    assert full["riders"][0]["name"] == "Rūdis" and full["riders"][0]["spot"] == "Pludmale"
+    assert len(full["riders"][0]["points"]) == 1 and more["riders"][0]["points"] == []
+    assert anon == 401

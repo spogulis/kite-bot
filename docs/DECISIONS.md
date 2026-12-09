@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-09 · One shared live map for all riders; Telegram pin off by default
+A page per session piled up (every test and every rider got its own). Riders want to see each
+other, often at different spots, so the Mini App has one map: everyone live plus today's finished
+tracks, with spot and rider buttons to zoom. The Telegram live-location pin duplicated the map and
+added a chat message, so `livetrack_pin` defaults to false. Riders join only through Garmin Connect
+(the bot's address as a LiveTrack contact); `/livetrack` explains it to anyone.
+
 ## 2026-12-09 · LiveTrack also needs the track near a configured spot (2 km)
 `OTHER` alone would post yoga, strength or any uncommon sport. The bot already knows the kite
 spots, so a session posts only once a track point is within `livetrack_spot_km` of one; the spot

@@ -193,13 +193,14 @@ main { padding-bottom: 88px; }
 .key { white-space: nowrap; }
 a.btn { text-decoration: none; text-align: center; }
 
-/* LiveTrack map */
-.live-map { height: 58vh; min-height: 300px; margin-bottom: 10px; }
-.live-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; text-align: center; }
-.live-stats b { display: block; font-size: 17px; }
-.live-stats span { color: var(--hint); font-size: 12px; }
-.live-status { margin: 6px 0 0; text-align: center; }
-.live-follow { margin: 10px 2px; }
-.live-list .row { padding: 10px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+/* LiveTrack: every rider on one map */
+.live-map { height: 55vh; min-height: 300px; margin-bottom: 10px; }
+.live-spots { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.lchip { border: 1.5px solid var(--kite); background: transparent; color: var(--kite); border-radius: 999px;
+  padding: 5px 12px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.lchip.on { background: var(--kite); color: var(--on-kite); }
+.live-list .row { padding: 10px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; cursor: pointer; }
 .live-list .row:last-child { border-bottom: 0; }
+.live-list .row.on { font-weight: 600; }
+.live-list .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
 .live-link { margin-top: 12px; }

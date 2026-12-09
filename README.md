@@ -110,7 +110,7 @@ Work the same in groups and in private chats.
 | `/riders` | Manage tracked riders: records per rider, 🔗 merge WOO+Surfr, 🗑 delete (admins) |
 | `/subscribe` / `/unsubscribe` | Enable/disable the daily digest in the current chat (works inside forum topics too) |
 | `/myspots` | Toggle buttons: which spots this chat's daily digest covers (none selected = all) |
-| `/livetrack <link>` | Admin: follow a Garmin LiveTrack session in the chat and on the Mini App map; `/livetrack` lists live ones, `/livetrack stop` ends them (see [LiveTrack](#livetrack-optional)) |
+| `/livetrack` | Anyone: how to get onto the Live map with a Garmin watch, plus the map button. Admins: `/livetrack <link>` follows a link, `list` shows live sessions, `stop` ends them (see [LiveTrack](#livetrack-optional)) |
 | `/id` | Show chat id, user id and subscription status |
 | `/help` | Command overview |
 
@@ -380,17 +380,27 @@ How it works:
    `/livetrack <link>` to the bot.
 3. Every `LIVETRACK_POLL_S` seconds (20) the bot asks Garmin for new track
    points and stores them in `data/livetrack/<id>.json`.
-4. On the first round it posts "📍 <name> ir uz ūdens" with a **🗺 Dzīvā karte**
-   button to `livetrack_chats` (default: every subscribed group chat), plus a
-   Telegram live-location pin that moves with each new point
-   (`livetrack_pin: false` turns the pin off).
+4. Once the session passes the activity and spot checks (below) it posts
+   "📍 <name> ir uz ūdens · <spot>" with a **🗺 Dzīvā karte** button to
+   `livetrack_chats` (default: every subscribed group chat).
+   `livetrack_pin: true` also adds a moving Telegram live-location pin (off by
+   default: the map has it).
 5. When Garmin ends the session (end time passed, `END` event, or no point for
    3 h) the pin stops and the message becomes a summary: distance, time, top
    speed. The map stays in the Mini App (Braucēji → LiveTrack braucieni).
 
-The map page (`#/live/<id>`, opened from groups with `?startapp=live_<id>`)
-asks the bot for new points every 10 s and follows the last one. Without the
-Mini App the button opens Garmin's own LiveTrack page.
+**Live karte** (Mini App, Braucēji → Live karte, or `/livetrack`): one map
+with every rider live now (own colour, name label) and today's finished tracks
+(grey, dashed); below it, buttons per spot and a row per rider (speed, distance,
+last update) that zoom to them. A rider's chat button opens the same map
+zoomed to that rider (`#/live/<id>`, from groups `?startapp=live_<id>`). The
+page asks for new points every 10 s. Sessions the filters dropped never appear.
+Without the Mini App the button opens Garmin's own LiveTrack page.
+
+**Riders join by themselves**: `/livetrack` (anyone) shows the steps and the
+bot's address. Each rider adds that address as a LiveTrack contact in Garmin
+Connect and turns on Auto Start; nothing changes on the server. Only set
+`livetrack_names` if you want to limit it to named riders.
 
 Setup:
 
