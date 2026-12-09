@@ -787,8 +787,20 @@ async def handle_live(request: web.Request) -> web.Response:
     return _json(livetrack.public_view(rec, since))
 
 
-async def handle_index(request: web.Request) -> web.FileResponse:
-    return web.FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+def index_html() -> str:
+    """index.html with ?v=<content hash> on app.js and app.css, so Telegram's
+    web view (which keeps static files a long time) loads them anew after
+    every change."""
+    text = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for name in ("app.js", "app.css"):
+        digest = hashlib.sha256((STATIC_DIR / name).read_bytes()).hexdigest()[:10]
+        text = text.replace(f'"static/{name}"', f'"static/{name}?v={digest}"')
+    return text
+
+
+async def handle_index(request: web.Request) -> web.Response:
+    return web.Response(text=index_html(), content_type="text/html",
+                        headers={"Cache-Control": "no-cache"})
 
 
 async def handle_health(request: web.Request) -> web.Response:

@@ -39,6 +39,6 @@ A chat app whose compose uses `kitebot-mcp` as an external network: start kite-b
 | Kite session tracked but not posted, log "not within 2 km of a spot" | Spot missing or its pin far from the launch | Add/move the spot (`/addspot`, Mini App editor) or raise `livetrack_spot_km` |
 | Non-kite activities posted | `livetrack_activities: []`, or Garmin's type contains the word | Set `livetrack_activities: [kite]`; check types with `docker compose exec kitebot python -m kitebot.livetrack inspect` |
 | Kite session not posted, log "gives no activity type" | Garmin's reply has no type field the bot knows | Run the inspect command, add the field to `_TYPE_KEYS` in `livetrack.py`; meanwhile `livetrack_activities: []` |
-| Map shows "Kļūda 404" | Mini App before 2026-12-09 fix read Telegram's `tgWebAppData` as part of the id | Update; the session file must also exist in `data/livetrack/` |
+| Map shows "Kļūda 404" | Telegram kept an old `app.js` (before the id fix), or the session file is missing from `data/livetrack/` | Since 2026-12-09 index.html adds `?v=<hash>` to app.js/app.css, so a deploy reloads them; close and reopen the Mini App |
 | `inspect` fails with 403 `1008` | The activity has stopped; Garmin hides ended sessions' points | Run it while an activity is recording |
 | Pin stopped moving mid-session | Watch out of Bluetooth range of the phone | Carry the phone; points resume when back in range |

@@ -587,3 +587,11 @@ def test_route_profile_and_share_endpoints(monkeypatch, tmp_path):
             assert (await r.json())["has_home"] is True
 
     asyncio.run(run())
+
+
+
+def test_index_versions_static_files():
+    html = webapp.index_html()
+    import re
+    assert re.search(r'"static/app\.js\?v=[0-9a-f]{10}"', html)
+    assert re.search(r'"static/app\.css\?v=[0-9a-f]{10}"', html)
