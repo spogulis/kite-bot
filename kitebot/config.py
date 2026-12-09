@@ -196,7 +196,8 @@ class Settings:
     livetrack_chats: list = field(default_factory=list)  # empty = subscribed group chats
     livetrack_pin: bool = True    # also a moving Telegram live-location pin
     livetrack_names: list = field(default_factory=list)  # Garmin display names; empty = any
-    livetrack_activities: list = field(default_factory=lambda: ["kite"])  # words in the activity type; [] = all
+    # words in Garmin's activity type; LiveTrack reports kiteboarding as OTHER. [] = all
+    livetrack_activities: list = field(default_factory=lambda: ["kite", "other"])
 
 
 _SHORT_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")

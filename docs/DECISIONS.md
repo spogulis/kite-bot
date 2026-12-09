@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-09 · Default activity filter is [kite, other]
+A real Fenix 7 Kiteboarding session arrived with `activityType: OTHER`; LiveTrack has no kite
+type. Accepting OTHER also lets other uncommon sports through, which is better than never posting
+kite sessions. Rejected: a near-a-spot check (blocks first tests away from spots; may come later).
+
 ## 2026-12-09 · LiveTrack posts only kite activities, and nothing when the type is unknown
 Garmin's Auto Start shares every activity. A run posted to the kite group is worse than a
 missed kite session (that one still shows in the Mini App), so an unknown type is not posted.

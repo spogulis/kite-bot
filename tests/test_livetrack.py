@@ -390,6 +390,8 @@ def test_activity_types_found_at_any_depth():
 
 
 def test_activity_ok():
+    assert livetrack.activity_ok(["other"], Settings().livetrack_activities) is True  # Fenix kite
+    assert livetrack.activity_ok(["running"], Settings().livetrack_activities) is False
     assert livetrack.activity_ok(["kiteboarding_v2"], ["kite"]) is True
     assert livetrack.activity_ok(["running"], ["kite"]) is False
     assert livetrack.activity_ok([], ["kite"]) is None
@@ -443,7 +445,7 @@ def test_settings_activities(tmp_path, monkeypatch):
     cfg = tmp_path / "config.yaml"
     monkeypatch.setattr(config, "CONFIG_FILE", cfg)
     cfg.write_text("timezone: Europe/Riga\n", encoding="utf-8")
-    assert config.load_settings().livetrack_activities == ["kite"]
+    assert config.load_settings().livetrack_activities == ["kite", "other"]
     cfg.write_text("livetrack_activities: []\n", encoding="utf-8")
     assert config.load_settings().livetrack_activities == []
     cfg.write_text("livetrack_activities: [Kite, Wing]\n", encoding="utf-8")

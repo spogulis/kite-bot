@@ -402,8 +402,9 @@ Setup:
 - Optional: `livetrack_names: ["Your Garmin name"]` in `config.yaml`, so only
   your sessions are posted even if someone else's invite reaches the mailbox.
 - Auto Start sends LiveTrack for **every** activity. Only sessions whose Garmin
-  activity type contains a word from `livetrack_activities` (default `[kite]`,
-  i.e. kiteboarding) are posted; others are dropped. If Garmin names no type
+  activity type contains a word from `livetrack_activities` (default
+  `[kite, other]`) are posted; others are dropped. LiveTrack has no kite type:
+  a Fenix Kiteboarding activity arrives as `OTHER`, running as `RUNNING` and so on. If Garmin names no type
   for a session, it is not posted either (log warning). `livetrack_activities: []`
   posts everything.
 - To try it privately first: `livetrack_chats: [<your user id from /id>]`, then

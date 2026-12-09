@@ -38,8 +38,8 @@ day_end_hour: 20
 # livetrack_chats: []        # chat ids to post to; empty = every subscribed group chat
 # livetrack_pin: true        # also a moving Telegram live-location pin
 # livetrack_names: []        # Garmin display names allowed; empty = anyone whose link arrives
-# livetrack_activities: [kite]  # post only when Garmin's activity type contains one of
-                             # these words (kiteboarding); [] = every activity
+# livetrack_activities: [kite, other]  # post only when Garmin's activity type contains one
+                             # of these words; LiveTrack reports kiteboarding as OTHER; [] = all
 # livetrack_chats: [12345678]   # tip: your own user id (/id) to test in private first
 
 # Telegram user ids that may edit spots and (un)subscribe chats, wherever they
