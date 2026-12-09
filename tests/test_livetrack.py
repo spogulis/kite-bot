@@ -467,3 +467,34 @@ def test_client_first_fetch_begins_at_session_start():
 
     run(go())
     assert seen[-1].url.params["begin"] == "2026-06-01T10:00:00.000Z"
+
+
+def test_poll_ended_session_finishes_with_summary():
+    class Stopped(FakeGarmin):
+        async def points(self, sid, token, after, start=None):
+            raise livetrack.Ended(sid)
+    bot = FakeBot()
+    rec = livetrack.add_session(SID, TOKEN, "mail")
+    rec["posts"] = [{"chat_id": -1, "thread_id": None, "text_msg": 5, "pin_msg": 6, "pin_at": 1}]
+    rec["points"] = [[1000, 57.0, 24.0, None], [2000, 57.01, 24.0, None]]
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]), Stopped(), rec, now_ms=10_000))
+    assert rec["ended"] and [e[0] for e in bot.log] == ["stop", "edit"]
+
+
+def test_client_1008_raises_ended():
+    httpx = pytest.importorskip("httpx")
+
+    def handler(request):
+        if request.url.path.startswith("/session/"):
+            return httpx.Response(200, text="")
+        return httpx.Response(403, text='{"errors":[{"type":"SESSION_ACCESS_DENIED","errorCode":1008}]}')
+
+    async def go():
+        client = livetrack.LiveTrackClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        try:
+            await client.points(SID, TOKEN, None, 1780308000000)
+        finally:
+            await client.aclose()
+
+    with pytest.raises(livetrack.Ended):
+        run(go())

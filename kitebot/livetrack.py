@@ -63,6 +63,11 @@ class Protected(Exception):
     """The share link needs an access code; the bot cannot follow it."""
 
 
+class Ended(Exception):
+    """Garmin's 1008 "Access to session denied": the activity has stopped and
+    Garmin no longer hands out its points."""
+
+
 class Gone(Exception):
     """Garmin no longer knows this session (404/410)."""
 
@@ -370,8 +375,11 @@ class LiveTrackClient:
                 headers["livetrack-csrf-token"] = self._csrf
             res = await self._http.get(f"{BASE_URL}{path}", params=params, headers=headers)
             if res.status_code == 403:
-                if '"errorCode":1009' in res.text.replace(" ", ""):
+                body = res.text.replace(" ", "")
+                if '"errorCode":1009' in body:
                     raise Protected(sid)
+                if '"errorCode":1008' in body:
+                    raise Ended(sid)
                 if attempt == 1:
                     await self._refresh_csrf(sid, token)
                     continue
@@ -624,6 +632,10 @@ async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
         rec["ended"] = True
         rec["error"] = "protected"
         return
+    except Ended:
+        log.info("LiveTrack %s: Garmin says the activity has stopped", sid)
+        await _finish(bot, settings, rec)
+        return
     except Gone:
         rec["fails"] = rec.get("fails", 0) + 1
         if rec["fails"] >= GONE_AFTER_FAILS:
@@ -666,6 +678,7 @@ async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
             rec["ended"] = True
             rec["error"] = "activity unknown"
             return
+        log.info("LiveTrack %s is %s: posted", sid, "/".join(rec["types"]) or "any activity")
         rec["posted"] = True
         await _post(bot, settings, rec)
     await _move_pins(bot, settings, rec)
