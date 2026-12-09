@@ -94,7 +94,8 @@ def test_stats_without_watch_speed_ignores_jitter():
 def test_session_info_fallbacks():
     info = livetrack.session_info({"userDisplayName": "Rūdis", "start": "2026-06-01T10:00:00Z",
                                    "viewable": False})
-    assert info == {"name": "Rūdis", "start": 1780308000000, "end": None, "viewable": False}
+    assert info == {"name": "Rūdis", "start": 1780308000000, "end": None, "viewable": False,
+                    "types": []}
 
 
 # --- mail -------------------------------------------------------------------------
@@ -176,7 +177,8 @@ def test_map_markup_group_private_and_fallback():
 
 class FakeGarmin:
     def __init__(self):
-        self.info = {"name": "Rūdis", "start": 1_000, "end": None, "viewable": True}
+        self.info = {"name": "Rūdis", "start": 1_000, "end": None, "viewable": True,
+                     "types": ["kiteboarding_v2"]}
         self.batches: list = []
         self.calls: list = []
 
@@ -185,7 +187,8 @@ class FakeGarmin:
 
     async def points(self, sid, token, after):
         self.calls.append(after)
-        return self.batches.pop(0) if self.batches else ([], False)
+        points, ended = self.batches.pop(0) if self.batches else ([], False)
+        return points, ended, []
 
 
 class FakeBot:
@@ -306,12 +309,12 @@ def test_client_sends_csrf_and_begin():
     async def go():
         client = livetrack.LiveTrackClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
         info = await client.session(SID, TOKEN)
-        pts, _ = await client.points(SID, TOKEN, 1780308000000)
+        got = await client.points(SID, TOKEN, 1780308000000)
         await client.aclose()
-        return info, pts
+        return info, got
 
-    info, pts = run(go())
-    assert info["name"] == "Rūdis" and len(pts) == 1
+    info, (pts, _, types) = run(go())
+    assert info["name"] == "Rūdis" and len(pts) == 1 and types == []
     api = [r for r in seen if r.url.path.startswith("/api/")]
     assert all(r.headers["livetrack-csrf-token"] == "CSRF1" for r in api)
     assert api[-1].url.params["begin"] == "2026-06-01T10:00:00.001Z"
@@ -372,3 +375,73 @@ def test_live_api(monkeypatch):
     assert listing["sessions"][0]["name"] == "Rūdis"
     assert one["points"] == [[2000, 57.1, 24.1, 4.0]] and TOKEN not in json.dumps(one)
     assert (missing, anon, stranger) == (404, 401, 403)
+
+
+# --- activity filter ------------------------------------------------------------------
+
+def test_activity_types_found_at_any_depth():
+    payload = {"activityType": "KITEBOARDING_V2", "meta": {"typeKey": "kiteboarding"},
+               "trackPoints": [{"fitnessPointData": {"activityType": "Kiteboarding"}}]}
+    assert livetrack.activity_types(payload) == {"kiteboarding_v2", "kiteboarding"}
+    assert livetrack.activity_types({"activityType": 5}) == set()
+
+
+def test_activity_ok():
+    assert livetrack.activity_ok(["kiteboarding_v2"], ["kite"]) is True
+    assert livetrack.activity_ok(["running"], ["kite"]) is False
+    assert livetrack.activity_ok([], ["kite"]) is None
+    assert livetrack.activity_ok([], []) is True
+
+
+def test_poll_skips_other_activities():
+    bot, garmin = FakeBot(), FakeGarmin()
+    garmin.info["types"] = ["running"]
+    rec = livetrack.add_session(SID, TOKEN, "mail")
+    garmin.batches.append(([[2_000, 57.0, 24.0, None]], False))
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]), garmin, rec, now_ms=10_000))
+    assert rec["ended"] and rec["error"] == "activity" and bot.log == []
+
+
+def test_poll_any_activity_when_filter_empty():
+    bot, garmin = FakeBot(), FakeGarmin()
+    garmin.info["types"] = ["running"]
+    rec = livetrack.add_session(SID, TOKEN, "mail")
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1], livetrack_activities=[]),
+                               garmin, rec, now_ms=10_000))
+    assert bot.log[0][0] == "send"
+
+
+def test_poll_waits_for_unknown_type_then_never_posts():
+    bot, garmin = FakeBot(), FakeGarmin()
+    garmin.info["types"] = []
+    rec = livetrack.add_session(SID, TOKEN, "mail", now=1)
+    settings = Settings(livetrack_chats=[-1])
+    for _ in range(livetrack.UNKNOWN_TYPE_ROUNDS + 1):
+        garmin.batches.append(([[len(garmin.calls) * 1000 + 2_000, 57.0, 24.0, None]], False))
+        run(livetrack.poll_session(bot, settings, garmin, rec, now_ms=10_000))
+    assert bot.log == [] and not rec["ended"] and len(rec["points"]) == 4
+    garmin.info["end"] = 5_000   # Garmin ends it: stop polling, still nothing posted
+    run(livetrack.poll_session(bot, settings, garmin, rec, now_ms=10_000))
+    assert rec["ended"] and rec["error"] == "activity unknown" and bot.log == []
+
+
+def test_poll_type_from_points_counts():
+    class PointTyped(FakeGarmin):
+        async def points(self, sid, token, after):
+            return [[2_000, 57.0, 24.0, None]], False, ["kiteboarding"]
+    bot, garmin = FakeBot(), PointTyped()
+    garmin.info["types"] = []
+    rec = livetrack.add_session(SID, TOKEN, "mail")
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]), garmin, rec, now_ms=10_000))
+    assert bot.log[0][0] == "send"
+
+
+def test_settings_activities(tmp_path, monkeypatch):
+    cfg = tmp_path / "config.yaml"
+    monkeypatch.setattr(config, "CONFIG_FILE", cfg)
+    cfg.write_text("timezone: Europe/Riga\n", encoding="utf-8")
+    assert config.load_settings().livetrack_activities == ["kite"]
+    cfg.write_text("livetrack_activities: []\n", encoding="utf-8")
+    assert config.load_settings().livetrack_activities == []
+    cfg.write_text("livetrack_activities: [Kite, Wing]\n", encoding="utf-8")
+    assert config.load_settings().livetrack_activities == ["kite", "wing"]

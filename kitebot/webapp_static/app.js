@@ -922,8 +922,10 @@
     if (hash === "#/profile") return { page: "profile" };
     if (hash === "#/riders") return { page: "riders" };
     if (hash === "#/edit") return { page: "edit", name: null };
-    if (hash === "#/live") return { page: "livelist" };
-    if (hash.startsWith("#/live/")) return { page: "live", name: decodeURIComponent(hash.slice(7)) };
+    // Telegram may append its own "&tgWebAppData=…" to the address: take the id only
+    const live = /^#\/live\/([0-9a-fA-F-]{8,64})/.exec(hash);
+    if (live) return { page: "live", name: live[1] };
+    if (hash.startsWith("#/live")) return { page: "livelist" };
     if (hash.startsWith("#/edit/")) return { page: "edit", name: decodeURIComponent(hash.slice(7)) };
     return { page: "forecast" };
   }
@@ -1025,7 +1027,7 @@
     if (match) state.day = Number(match[1]);
     // ?startapp=live_<session id> opens that LiveTrack map (group chat buttons)
     const live = start && /^live_([0-9a-fA-F-]{8,64})$/.exec(start);
-    if (live && !location.hash) location.hash = `#/live/${live[1]}`;
+    if (live && !location.hash.startsWith("#/")) location.hash = `#/live/${live[1]}`;
   }
   render();
 })();

@@ -196,6 +196,7 @@ class Settings:
     livetrack_chats: list = field(default_factory=list)  # empty = subscribed group chats
     livetrack_pin: bool = True    # also a moving Telegram live-location pin
     livetrack_names: list = field(default_factory=list)  # Garmin display names; empty = any
+    livetrack_activities: list = field(default_factory=lambda: ["kite"])  # words in the activity type; [] = all
 
 
 _SHORT_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
@@ -261,6 +262,9 @@ def load_settings() -> Settings:
         raise SystemExit("config.yaml livetrack_chats must be a list of chat ids") from exc
     s.livetrack_pin = bool(raw.get("livetrack_pin", s.livetrack_pin))
     s.livetrack_names = [str(x).strip() for x in raw.get("livetrack_names") or [] if str(x).strip()]
+    if "livetrack_activities" in raw:
+        s.livetrack_activities = [str(x).strip().lower() for x in raw["livetrack_activities"] or []
+                                  if str(x).strip()]
     return s
 
 

@@ -51,6 +51,7 @@ MAX_POINTS = 20000          # ~28 h at one point per 5 s
 STALE_END_S = 3 * 3600      # no new point for this long and Garmin says nothing: call it over
 GONE_AFTER_FAILS = 10       # this many polls in a row with 404/410 or no session: over
 LIVE_FOREVER = 0x7FFFFFFF   # Telegram live_period: until stopped
+UNKNOWN_TYPE_ROUNDS = 3     # rounds to wait for Garmin to name the activity before giving up on posting
 KEEP_SESSIONS = 50          # newest session files kept; older ones are deleted
 
 MAP_BUTTON_LV = "🗺 Dzīvā karte"
@@ -151,6 +152,39 @@ def parse_points(payload) -> tuple:
     return points, ended
 
 
+_TYPE_KEYS = {"activitytype", "activitytypekey", "typekey", "sporttype", "sport", "activity"}
+
+
+def activity_types(obj, depth: int = 0) -> set:
+    """Every activity-type string in a Garmin reply, lowercased. The field
+    name differs between replies (activityType, typeKey, …), so look for all
+    of them a few levels deep."""
+    found: set = set()
+    if depth > 4:
+        return found
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if str(key).lower() in _TYPE_KEYS and isinstance(value, str) and value.strip():
+                found.add(value.strip().lower())
+            elif isinstance(value, (dict, list)):
+                found |= activity_types(value, depth + 1)
+    elif isinstance(obj, list):
+        for item in obj[:50]:
+            found |= activity_types(item, depth + 1)
+    return found
+
+
+def activity_ok(types, wanted) -> "bool | None":
+    """True when one of the session's activity types contains one of the
+    wanted words, False when types are known and none does, None when Garmin
+    said nothing about the type (yet)."""
+    if not wanted:
+        return True
+    if not types:
+        return None
+    return any(w.lower() in t for t in types for w in wanted)
+
+
 def session_info(payload) -> dict:
     """The few session fields used: name, start/end in ms, viewable."""
     if not isinstance(payload, dict):
@@ -160,6 +194,7 @@ def session_info(payload) -> dict:
         "start": parse_time_ms(payload.get("startTime") or payload.get("start")),
         "end": parse_time_ms(payload.get("endTime") or payload.get("end")),
         "viewable": payload.get("viewable", True) is not False,
+        "types": sorted(activity_types(payload)),
     }
 
 
@@ -354,8 +389,20 @@ class LiveTrackClient:
         params = {"token": token}
         if after_ms is not None:
             params["begin"] = _iso_ms(after_ms + 1)
-        return parse_points(await self._get(f"/api/sessions/{sid}/track-points/common",
-                                            params, sid, token))
+        payload = await self._get(f"/api/sessions/{sid}/track-points/common", params, sid, token)
+        points, ended = parse_points(payload)
+        return points, ended, sorted(activity_types(payload))
+
+    async def raw(self, sid: str, token: str) -> dict:
+        """Garmin's replies as they are, for `python -m kitebot.livetrack inspect`."""
+        session = await self._get(f"/api/v2/sessions/{sid}", {"token": token}, sid, token)
+        points = await self._get(f"/api/sessions/{sid}/track-points/common", {"token": token},
+                                 sid, token)
+        raw_points = points.get("trackPoints") if isinstance(points, dict) else points
+        if isinstance(raw_points, list) and len(raw_points) > 2:
+            raw_points = [raw_points[0], raw_points[-1]]
+        return {"session": session, "points_first_last": raw_points,
+                "points_reply_keys": sorted(points) if isinstance(points, dict) else "list"}
 
 
 # --- the mailbox -----------------------------------------------------------------
@@ -561,7 +608,7 @@ async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
     try:
         info = await client.session(sid, token)
         after = rec["points"][-1][0] if rec["points"] else None
-        new, saw_end = await client.points(sid, token, after)
+        new, saw_end, point_types = await client.points(sid, token, after)
         rec["fails"] = 0
     except Protected:
         log.warning("LiveTrack %s needs an access code: turn it off in Garmin Connect", sid)
@@ -589,7 +636,27 @@ async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
     rec["start"] = info.get("start") or rec.get("start")
     rec["end"] = info.get("end")
     rec["points"] = merge_points(rec["points"], new)
+    rec["types"] = sorted(set(rec.get("types") or []) | set(info.get("types") or [])
+                          | set(point_types))
     if not rec["posts"] and not rec.get("posted"):
+        ok = activity_ok(rec["types"], settings.livetrack_activities)
+        if ok is False:
+            log.info("LiveTrack %s is %s, not %s: not posted", sid, "/".join(rec["types"]),
+                     "/".join(settings.livetrack_activities))
+            rec["ended"] = True
+            rec["error"] = "activity"
+            return
+        if ok is None:
+            rec["unknown_rounds"] = rec.get("unknown_rounds", 0) + 1
+            if rec["unknown_rounds"] == UNKNOWN_TYPE_ROUNDS:
+                log.warning("LiveTrack %s: Garmin gives no activity type, so it is not posted "
+                            "(livetrack_activities: [] posts every session). Run "
+                            "`python -m kitebot.livetrack inspect` to see its reply.", sid)
+            if not _is_over(rec, info, saw_end, now_ms):
+                return
+            rec["ended"] = True
+            rec["error"] = "activity unknown"
+            return
         rec["posted"] = True
         await _post(bot, settings, rec)
     await _move_pins(bot, settings, rec)
@@ -650,3 +717,31 @@ def poll_interval() -> int:
         return max(5, int(os.environ.get("LIVETRACK_POLL_S") or DEFAULT_POLL_S))
     except ValueError:
         return DEFAULT_POLL_S
+
+
+def _inspect(sid: "str | None") -> None:
+    """Print Garmin's raw replies for a stored session (newest by default),
+    to see which fields it really sends."""
+    recs = [load(sid)] if sid else all_sessions()[:1]
+    if not recs or recs[0] is None:
+        print("No stored LiveTrack session.")
+        return
+    rec = recs[0]
+
+    async def go() -> dict:
+        client = LiveTrackClient()
+        try:
+            return await client.raw(rec["id"], rec["token"])
+        finally:
+            await client.aclose()
+
+    print(json.dumps({"id": rec["id"], "stored_types": rec.get("types"), **asyncio.run(go())},
+                     indent=1, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) >= 2 and sys.argv[1] == "inspect":
+        _inspect(sys.argv[2] if len(sys.argv) > 2 else None)
+    else:
+        print("usage: python -m kitebot.livetrack inspect [session id]")

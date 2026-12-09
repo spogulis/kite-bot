@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-09 · LiveTrack posts only kite activities, and nothing when the type is unknown
+Garmin's Auto Start shares every activity. A run posted to the kite group is worse than a
+missed kite session (that one still shows in the Mini App), so an unknown type is not posted.
+`livetrack_activities: []` restores "post everything".
+
 ## 2026-12-09 · Garmin LiveTrack through the bot: invite mail + polling, map in the Mini App
 The watch's own LiveTrack, so the native Kiteboarding profile is kept. Its only way out
 is the invite mail, so the bot reads a dedicated mailbox over IMAP (stdlib, no webhook,

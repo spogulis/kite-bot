@@ -9,6 +9,8 @@
 | The chat app joins `kitebot-mcp` and holds `MCP_TOKEN` | MCP | 401 / no kite tools |
 | `MCP_PROFILE_USER` (or first admin) has a `/profile` with kites and home | MCP answers | No kite sizes |
 | livetrack.garmin.com keeps `/api/v2/sessions/<id>` and `/api/sessions/<id>/track-points/common` with the share page's `csrf-token` meta | LiveTrack map, pin | Map stays empty; the button still works if the Mini App is off, otherwise post the Garmin link by hand |
+| Garmin's session or track-point reply names the activity type in a field like `activityType` / `typeKey` (searched a few levels deep) | `livetrack_activities` filter | Sessions are not posted; `python -m kitebot.livetrack inspect` shows the real fields; `livetrack_activities: []` as a stopgap |
+| Telegram appends `tgWebAppData=…` to a Mini App URL's `#` part | map page `#/live/<id>` | The page reads only the id with a regex; other hash pages don't take parameters |
 | Garmin sends LiveTrack invites from `noreply@garmin.com` with the share link in the body | LiveTrack mail watcher | Set `LIVETRACK_SENDERS`, or use `/livetrack <link>` |
 | Sender addresses can be forged | LiveTrack mail watcher | A forged mail can only point at a real Garmin session; `livetrack_names` limits it to known riders |
 | Phone stays in Bluetooth range of the watch during a LiveTrack session | LiveTrack | No new points; the session is called over after 3 h without one |

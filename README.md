@@ -401,6 +401,15 @@ Setup:
   open protected links.
 - Optional: `livetrack_names: ["Your Garmin name"]` in `config.yaml`, so only
   your sessions are posted even if someone else's invite reaches the mailbox.
+- Auto Start sends LiveTrack for **every** activity. Only sessions whose Garmin
+  activity type contains a word from `livetrack_activities` (default `[kite]`,
+  i.e. kiteboarding) are posted; others are dropped. If Garmin names no type
+  for a session, it is not posted either (log warning). `livetrack_activities: []`
+  posts everything.
+- To try it privately first: `livetrack_chats: [<your user id from /id>]`, then
+  restart. Everything then goes only to your private chat with the bot.
+- `docker compose exec kitebot python -m kitebot.livetrack inspect` prints
+  Garmin's raw reply for the newest session (which fields it really sends).
 
 Limits:
 
