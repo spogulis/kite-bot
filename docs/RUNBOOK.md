@@ -35,7 +35,7 @@ A chat app whose compose uses `kitebot-mcp` as an external network: start kite-b
 | HA sensors vanish after HA restart | `/api/states` isn't persisted by HA | They return on the next push |
 | Chat app can't start | `kitebot-mcp` network missing | Start kite-bot |
 | Post comes minutes after the start | Garmin's invite mail is slow (seen ~3 min, also with Surfr), then the first track points | Normal; the bot checks mail every minute |
-| LiveTrack never posts | Mailbox not set, wrong app password, or invite from another sender | `docker compose logs kitebot \| grep -i livetrack`; check `LIVETRACK_SENDERS`; test with `/livetrack <link>` |
+| LiveTrack never posts | Mailbox not set, wrong app password, invite from another sender, or it is in Spam (only the configured folder, INBOX, is read) | `docker compose logs kitebot \| grep -i livetrack`; check `LIVETRACK_SENDERS`; test with `/livetrack <link>` |
 | Log: "needs an access code" | LiveTrack access code set in Garmin Connect | Remove the code |
 | Post appears, map stays empty | Garmin changed its LiveTrack JSON | Logs show `poll failed`; update `livetrack.py` (docs/ASSUMPTIONS.md) |
 | Kite session tracked but not posted, log "not within 2 km of a spot" | Spot missing or its pin far from the launch | Add/move the spot (`/addspot`, Mini App editor) or raise `livetrack_spot_km` |

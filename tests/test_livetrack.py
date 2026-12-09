@@ -642,3 +642,51 @@ def test_live_map_api():
     assert full["riders"][0]["name"] == "Rūdis" and full["riders"][0]["spot"] == "Pludmale"
     assert len(full["riders"][0]["points"]) == 1 and more["riders"][0]["points"] == []
     assert anon == 401
+
+
+class FakeImap:
+    """Just enough IMAP: two Garmin mails (one already read), one other."""
+    mails = {}
+    log = []
+
+    def __init__(self, host, port, timeout=None):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def login(self, user, password):
+        pass
+
+    def select(self, folder, readonly=False):
+        FakeImap.log.append(("select", readonly))
+        return "OK", [b"3"]
+
+    def uid(self, cmd, *args):
+        FakeImap.log.append((cmd, args))
+        if cmd == "search":
+            assert "UNSEEN" not in args and args[1] == "SINCE"
+            return "OK", [b" ".join(u for u in FakeImap.mails)]
+        if cmd == "fetch":
+            assert args[1] == "(BODY.PEEK[])"   # never marks mail as read
+            return "OK", [(b"1 (BODY[] {1}", FakeImap.mails[args[0]]), b")"]
+        raise AssertionError(cmd)
+
+
+def test_fetch_mail_links_reads_read_mail_once_without_marking():
+    other = "aaaaaaaa-1111-2222-3333-444444444444"
+    FakeImap.mails = {b"7": mail("noreply@garmin.com", LINK),
+                      b"8": mail("noreply@garmin.com",
+                                 f"https://livetrack.garmin.com/session/{other}/token/T0KEN"),
+                      b"9": mail("spam@example.com", LINK)}
+    FakeImap.log = []
+    ms = livetrack.MailSettings("imap.example.com", "u", "p")
+    done = set()
+    assert livetrack.fetch_mail_links(ms, done, imap_class=FakeImap) == [(SID, TOKEN), (other, "T0KEN")]
+    assert ("select", True) in FakeImap.log and done == {b"7", b"8", b"9"}
+    FakeImap.log = []
+    assert livetrack.fetch_mail_links(ms, done, imap_class=FakeImap) == []
+    assert not [e for e in FakeImap.log if e[0] == "fetch"]

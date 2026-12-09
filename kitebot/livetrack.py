@@ -505,25 +505,36 @@ def links_in_message(raw: bytes, senders: tuple) -> list:
     return find_links(_bodies(msg))
 
 
-def fetch_mail_links(ms: MailSettings) -> list:
-    """Blocking: (sid, token) from unread mail of the allowed senders; each
-    mail read is marked seen, so it is handled once. Run in a thread."""
+MAIL_DAYS = 2   # how far back the mailbox is searched each time
+
+
+def fetch_mail_links(ms: MailSettings, done_uids: "set | None" = None,
+                     imap_class=imaplib.IMAP4_SSL) -> list:
+    """Blocking: (sid, token) from the allowed senders' mail of the last
+    MAIL_DAYS days, read or not, read-only (nothing is marked or moved, so a
+    person opening the mailbox changes nothing). Mail whose UID is in
+    `done_uids` is skipped and new UIDs are added to it; sessions already
+    known are skipped later by add_session(). Run in a thread."""
+    from datetime import timedelta
+    done = done_uids if done_uids is not None else set()
+    since = (datetime.now(timezone.utc) - timedelta(days=MAIL_DAYS)).strftime("%d-%b-%Y")
     found = []
-    with imaplib.IMAP4_SSL(ms.host, ms.port, timeout=30) as imap:
+    with imap_class(ms.host, ms.port, timeout=30) as imap:
         imap.login(ms.user, ms.password)
-        imap.select(ms.folder)
-        ids = set()
+        imap.select(ms.folder, readonly=True)
+        uids = set()
         for sender in ms.senders:
-            typ, data = imap.search(None, "UNSEEN", "FROM", f'"{sender}"')
+            typ, data = imap.uid("search", None, "SINCE", since, "FROM", f'"{sender}"')
             if typ == "OK" and data and data[0]:
-                ids.update(data[0].split())
-        for num in sorted(ids, key=int):
-            typ, data = imap.fetch(num, "(RFC822)")  # also sets \Seen
+                uids.update(u for u in data[0].split() if u not in done)
+        for uid in sorted(uids, key=int):
+            typ, data = imap.uid("fetch", uid, "(BODY.PEEK[])")
             if typ != "OK":
                 continue
             for item in data:
                 if isinstance(item, tuple):
                     found.extend(links_in_message(item[1], ms.senders))
+            done.add(uid)
     return found
 
 
@@ -753,7 +764,7 @@ async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
         await _finish(bot, settings, rec)
 
 
-_state = {"client": None, "mail_at": 0.0, "busy": False}
+_state = {"client": None, "mail_at": 0.0, "busy": False, "mail_uids": set()}
 
 
 async def check_mail(now: float) -> int:
@@ -762,7 +773,7 @@ async def check_mail(now: float) -> int:
         return 0
     _state["mail_at"] = now
     try:
-        links = await asyncio.to_thread(fetch_mail_links, ms)
+        links = await asyncio.to_thread(fetch_mail_links, ms, _state["mail_uids"])
     except Exception as exc:  # noqa: BLE001 — a mailbox outage must not stop the job
         log.warning("LiveTrack mailbox check failed: %s", exc)
         return 0

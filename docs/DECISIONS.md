@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-09 · Mailbox read-only over the last 2 days instead of "unread, then mark read"
+Opening the bot's mailbox by hand marked invites read and the bot skipped them. Now it searches
+mail of the last 2 days by sender, fetches with BODY.PEEK, remembers UIDs in memory and relies on
+known session ids, so nothing a person does in the mailbox matters.
+
+## 2026-12-09 · Live map: one colour and one label per person
+Several test sessions by one rider showed the same name many times. Colour comes from the Garmin
+name, only the live session has a labelled marker, and the list has one row per person.
+
 ## 2026-12-09 · One shared live map for all riders; Telegram pin off by default
 A page per session piled up (every test and every rider got its own). Riders want to see each
 other, often at different spots, so the Mini App has one map: everyone live plus today's finished

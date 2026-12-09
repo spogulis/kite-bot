@@ -14,7 +14,8 @@
 | Garmin names the activity only in each track point's `activityType`; a Fenix 7 Kiteboarding activity arrives as `OTHER` (seen 2026-12-09), so the spot check (`livetrack_spot_km`) is what keeps other "Other"-type activities out |
 | Spot coordinates in `data/spots.yaml` are within ~2 km of where people actually launch | LiveTrack spot check | Kite sessions not posted; raise `livetrack_spot_km` or move the spot | `livetrack_activities` filter | Sessions are not posted; `python -m kitebot.livetrack inspect` shows the real fields; `livetrack_activities: []` as a stopgap |
 | Telegram appends `tgWebAppData=…` to a Mini App URL's `#` part | map page `#/live/<id>` | The page reads only the id with a regex; other hash pages don't take parameters |
-| Garmin sends LiveTrack invites from `noreply@garmin.com` with the share link in the body | LiveTrack mail watcher | Set `LIVETRACK_SENDERS`, or use `/livetrack <link>` |
+| Garmin sends LiveTrack invites from `noreply@garmin.com` with the share link in the body, sometimes minutes late (also for Connect IQ apps such as Surfr, which arrive as `OTHER`) | LiveTrack mail watcher | Set `LIVETRACK_SENDERS`, or use `/livetrack <link>` |
+| A rider's Garmin display name is the same in every session | Live map: one colour and one row per person | Two names = two colours; same name for two people = merged row |
 | Sender addresses can be forged | LiveTrack mail watcher | A forged mail can only point at a real Garmin session; `livetrack_names` limits it to known riders |
 | Phone stays in Bluetooth range of the watch during a LiveTrack session | LiveTrack | No new points; the session is called over after 3 h without one |
 | Time zone in config matches the riders' local time | day windows, digest time | Wrong hours |

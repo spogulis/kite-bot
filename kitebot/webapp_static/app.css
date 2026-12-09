@@ -199,8 +199,13 @@ a.btn { text-decoration: none; text-align: center; }
 .lchip { border: 1.5px solid var(--kite); background: transparent; color: var(--kite); border-radius: 999px;
   padding: 5px 12px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .lchip.on { background: var(--kite); color: var(--on-kite); }
-.live-list .row { padding: 10px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; cursor: pointer; }
+.live-list .row { flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 0;
+  border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; cursor: pointer; }
+.live-list .stat { padding-left: 20px; }
 .live-list .row:last-child { border-bottom: 0; }
 .live-list .row.on { font-weight: 600; }
-.live-list .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+.live-list .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.live-list .who .sub { white-space: nowrap; }
+.live-list .dot { flex: none; width: 12px; height: 12px; border-radius: 50%; }
+.live-list .dot.done { opacity: .5; }
 .live-link { margin-top: 12px; }

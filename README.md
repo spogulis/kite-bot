@@ -375,9 +375,11 @@ How it works:
    sends the invite mail, with a link like
    `https://livetrack.garmin.com/session/<id>/token/<token>`.
 2. The bot reads that mailbox over IMAP every minute (`LIVETRACK_IMAP_*` in
-   `.env`), takes only unread mail from `LIVETRACK_SENDERS`
-   (`noreply@garmin.com` by default) and marks it read. An admin can also send
-   `/livetrack <link>` to the bot.
+   `.env`): mail of the last 2 days from `LIVETRACK_SENDERS`
+   (`noreply@garmin.com` by default), read or unread, without marking or moving
+   anything, so opening the mailbox yourself changes nothing. Sessions it already
+   knows are skipped. Garmin's mail can arrive a few minutes after the start.
+   An admin can also send `/livetrack <link>` to the bot.
 3. Every `LIVETRACK_POLL_S` seconds (20) the bot asks Garmin for new track
    points and stores them in `data/livetrack/<id>.json`.
 4. Once the session passes the activity and spot checks (below) it posts
@@ -390,9 +392,11 @@ How it works:
    speed. The map stays in the Mini App (Braucēji → LiveTrack braucieni).
 
 **Live karte** (Mini App, Braucēji → Live karte, or `/livetrack`): one map
-with every rider live now (own colour, name label) and today's finished tracks
-(grey, dashed); below it, buttons per spot and a row per rider (speed, distance,
-last update) that zoom to them. A rider's chat button opens the same map
+with every rider live now and today's finished tracks. Each person keeps one
+colour (from their Garmin name); only a live session has a marker with the
+first name, finished ones are thin dashed lines in the same colour. Below it,
+spot buttons (when riders are at more than one spot) and one row per person
+(speed, distance, last update) that zoom to them. A rider's chat button opens the same map
 zoomed to that rider (`#/live/<id>`, from groups `?startapp=live_<id>`). The
 page asks for new points every 10 s. Sessions the filters dropped never appear.
 Without the Mini App the button opens Garmin's own LiveTrack page.

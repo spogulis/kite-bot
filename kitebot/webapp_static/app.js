@@ -811,7 +811,6 @@
 
   const LIVE_POLL_MS = 10000;
   const RIDER_COLORS = ["#E8622C", "#22709A", "#2E9E5B", "#9B4DCA", "#C2185B", "#D4A017", "#00897B", "#6D4C41"];
-  const ENDED_COLOR = "#8A99A6";
 
   function riderColor(id) {
     let h = 0;
@@ -840,79 +839,93 @@
   }
   const kmh = (ms) => `${Math.round(ms * 3.6)} km/h`;
 
+  // one colour per person (from the name), so all their sessions match
+  const personOf = (info) => info.name;
+  const firstName = (name) => String(name).split(" ")[0];
+
   function riderStyle(info) {
-    const color = info.ended ? ENDED_COLOR : riderColor(info.id);
-    return { color, weight: info.ended ? 3 : 4, opacity: info.ended ? 0.6 : 0.95,
-      dashArray: info.ended ? "6 6" : null };
+    const color = riderColor(personOf(info));
+    return info.ended
+      ? { color, weight: 3, opacity: 0.45, dashArray: "6 6" }
+      : { color, weight: 4, opacity: 0.95, dashArray: null };
   }
 
-  // add the new points of each rider in `data` to the map
+  // add the new points of each session in `data` to the map; only live
+  // sessions get a marker with the rider's first name
   function mergeRiders(data) {
     const live = state.live;
     for (const r of data.riders) {
       let e = live.riders.get(r.id);
       if (!e) {
-        const st = riderStyle(r);
-        e = {
-          points: [], info: r,
-          line: L.polyline([], st).addTo(state.map),
-          marker: L.circleMarker([0, 0], { radius: 8, color: "#FBFBF8", weight: 3,
-            fillColor: st.color, fillOpacity: 1 })
-            .bindTooltip(esc(r.name), { permanent: true, direction: "top", offset: [0, -8] }),
-        };
+        e = { points: [], info: r, line: L.polyline([], riderStyle(r)).addTo(state.map), marker: null };
         live.riders.set(r.id, e);
       }
-      if (e.info.ended !== r.ended) {
-        const st = riderStyle(r);
-        e.line.setStyle(st);
-        e.marker.setStyle({ fillColor: st.color });
-      }
+      if (e.info.ended !== r.ended) e.line.setStyle(riderStyle(r));
       e.info = r;
       e.points = e.points.concat(r.points);
       if (!e.points.length) continue;
       e.line.setLatLngs(e.points.map((p) => [p[1], p[2]]));
       const last = e.points[e.points.length - 1];
-      e.marker.setLatLng([last[1], last[2]]);
-      if (!state.map.hasLayer(e.marker)) e.marker.addTo(state.map);
+      if (r.ended) {
+        if (e.marker) { e.marker.remove(); e.marker = null; }
+      } else {
+        if (!e.marker) {
+          e.marker = L.circleMarker([last[1], last[2]], { radius: 8, color: "#FBFBF8", weight: 3,
+            fillColor: riderColor(personOf(r)), fillOpacity: 1 })
+            .bindTooltip(esc(firstName(r.name)), { permanent: true, direction: "top", offset: [0, -8] })
+            .addTo(state.map);
+        }
+        e.marker.setLatLng([last[1], last[2]]);
+      }
     }
   }
 
-  function boundsOf(ids) {
+  // sessions grouped by person, newest (live first) at the front of each group
+  function people() {
+    const groups = new Map();
+    for (const e of state.live.riders.values()) {
+      if (!e.points.length) continue;
+      const key = personOf(e.info);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    const order = (a, b) => (a.info.ended - b.info.ended) || (b.info.last[0] - a.info.last[0]);
+    return [...groups.entries()].map(([key, list]) => ({ key, sessions: list.sort(order) }))
+      .sort((a, b) => order(a.sessions[0], b.sessions[0]));
+  }
+
+  function boundsOf(entries) {
     const pts = [];
-    ids.forEach((id) => {
-      const e = state.live.riders.get(id);
-      if (e) e.points.forEach((p) => pts.push([p[1], p[2]]));
-    });
+    entries.forEach((e) => e.points.forEach((p) => pts.push([p[1], p[2]])));
     return pts.length ? L.latLngBounds(pts) : null;
   }
 
-  function fitRiders(ids) {
-    const b = boundsOf(ids);
-    if (b) state.map.fitBounds(b, { padding: [30, 30], maxZoom: 15 });
+  function fitEntries(entries) {
+    const b = boundsOf(entries);
+    if (b) state.map.fitBounds(b, { padding: [30, 30], maxZoom: 16 });
   }
 
   function livePanel() {
     const live = state.live;
-    const riders = [...live.riders.values()].filter((e) => e.points.length)
-      .sort((a, b) => (a.info.ended - b.info.ended) || (b.info.last[0] - a.info.last[0]));
-    const spots = [...new Set(riders.map((e) => e.info.spot).filter(Boolean))];
+    const list = people();
+    const spots = [...new Set(list.map((p) => p.sessions[0].info.spot).filter(Boolean))];
     const chip = (act, label, extra, on) =>
       `<button class="lchip${on ? " on" : ""}" data-act="${act}"${extra}>${esc(label)}</button>`;
-    document.getElementById("live-spots").innerHTML = riders.length
+    document.getElementById("live-spots").innerHTML = spots.length > 1
       ? chip("live-all", "Visi", "", !live.focus && !live.spot)
         + spots.map((s) => chip("live-spot", `📍 ${s}`, ` data-spot="${esc(s)}"`, live.spot === s)).join("")
       : "";
-    document.getElementById("live-riders").innerHTML = riders.length
-      ? '<div class="card live-list">' + riders.map((e) => {
-        const i = e.info, last = e.points[e.points.length - 1];
-        const color = i.ended ? ENDED_COLOR : riderColor(i.id);
+    document.getElementById("live-riders").innerHTML = list.length
+      ? '<div class="card live-list">' + list.map((p) => {
+        const e = p.sessions[0], i = e.info, last = e.points[e.points.length - 1];
+        const more = p.sessions.length > 1 ? ` · ${p.sessions.length} reizes šodien` : "";
         const now = i.ended
-          ? `🏁 ${dec(i.distance_m / 1000)} km · ${duration(i.duration_s)}${i.max_speed ? ` · max ${kmh(i.max_speed)}` : ""}`
+          ? `🏁 ${dec(i.distance_m / 1000)} km · ${duration(i.duration_s)}${more}`
           : `${last[3] != null ? kmh(last[3]) : "—"} · ${dec(i.distance_m / 1000)} km · ${ago(last[0])}`;
-        return `<a class="row${live.focus === i.id ? " on" : ""}" data-act="live-rider" data-id="${esc(i.id)}">`
-          + `<span><i class="dot" style="background:${color}"></i>${esc(i.name)}`
-          + `${i.spot ? ` <span class="sub">· ${esc(i.spot)}</span>` : ""}</span>`
-          + `<span class="sub">${now}</span></a>`;
+        return `<a class="row${live.focus === p.key ? " on" : ""}" data-act="live-rider" data-key="${esc(p.key)}">`
+          + `<span class="who"><i class="dot${i.ended ? " done" : ""}" style="background:${riderColor(p.key)}"></i>`
+          + `<b>${esc(i.name)}</b>${i.spot ? `<span class="sub">· ${esc(i.spot)}</span>` : ""}</span>`
+          + `<span class="sub stat">${now}</span></a>`;
       }).join("") + "</div>"
       : '<p class="msg">Šobrīd neviens nav uz ūdens. Kad kāds sāks ar LiveTrack, viņš parādīsies šeit.</p>';
   }
@@ -921,14 +934,15 @@
     const live = state.live;
     if (!live) return;
     if (act === "live-rider") {
-      live.focus = el.dataset.id; live.spot = null; live.follow = true;
-      fitRiders([live.focus]);
+      live.focus = el.dataset.key; live.spot = null; live.follow = true;
+      const p = people().find((x) => x.key === live.focus);
+      if (p) fitEntries(p.sessions[0].info.ended ? p.sessions : [p.sessions[0]]);
     } else if (act === "live-spot") {
       live.spot = el.dataset.spot; live.focus = null; live.follow = false;
-      fitRiders([...live.riders.values()].filter((e) => e.info.spot === live.spot).map((e) => e.info.id));
+      fitEntries([...live.riders.values()].filter((e) => e.info.spot === live.spot));
     } else if (act === "live-all") {
       live.spot = null; live.focus = null; live.follow = false;
-      fitRiders([...live.riders.keys()]);
+      fitEntries([...live.riders.values()]);
     }
     livePanel();
   }
@@ -953,8 +967,10 @@
     state.live = { ticket, riders: new Map(), focus: null, spot: null, follow: false, timer: null };
     mergeRiders(data);
     const live = state.live;
-    if (focus && live.riders.has(focus)) { live.focus = focus; live.follow = true; fitRiders([focus]); }
-    else if (live.riders.size) fitRiders([...live.riders.keys()]);
+    const opened = focus && live.riders.get(focus);   // a chat button names one session
+    if (opened && opened.points.length) {
+      live.focus = personOf(opened.info); live.follow = true; fitEntries([opened]);
+    } else if (live.riders.size) fitEntries([...live.riders.values()]);
     else if (spotPts.length) state.map.fitBounds(spotPts, { padding: [30, 30], maxZoom: 11 });
     else state.map.setView([57, 24], 7);
     state.map.on("dragstart", () => { if (state.live) state.live.follow = false; });
@@ -968,7 +984,8 @@
         const more = await api(`api/live/map?since=${encodeURIComponent(have)}`);
         if (state.live !== cur) return;
         mergeRiders(more);
-        const f = cur.focus && cur.riders.get(cur.focus);
+        const fp = cur.focus && people().find((x) => x.key === cur.focus);
+        const f = fp && fp.sessions[0];
         if (f && cur.follow && !f.info.ended && f.points.length) {
           const p = f.points[f.points.length - 1];
           state.map.panTo([p[1], p[2]]);
