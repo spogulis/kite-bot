@@ -8,4 +8,8 @@
 | The Cloudflare tunnel's routes are edited in the dashboard, not here | tunnel | Other services' public routes live there too |
 | The chat app joins `kitebot-mcp` and holds `MCP_TOKEN` | MCP | 401 / no kite tools |
 | `MCP_PROFILE_USER` (or first admin) has a `/profile` with kites and home | MCP answers | No kite sizes |
+| livetrack.garmin.com keeps `/api/v2/sessions/<id>` and `/api/sessions/<id>/track-points/common` with the share page's `csrf-token` meta | LiveTrack map, pin | Map stays empty; the button still works if the Mini App is off, otherwise post the Garmin link by hand |
+| Garmin sends LiveTrack invites from `noreply@garmin.com` with the share link in the body | LiveTrack mail watcher | Set `LIVETRACK_SENDERS`, or use `/livetrack <link>` |
+| Sender addresses can be forged | LiveTrack mail watcher | A forged mail can only point at a real Garmin session; `livetrack_names` limits it to known riders |
+| Phone stays in Bluetooth range of the watch during a LiveTrack session | LiveTrack | No new points; the session is called over after 3 h without one |
 | Time zone in config matches the riders' local time | day windows, digest time | Wrong hours |

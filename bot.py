@@ -84,6 +84,11 @@ def main() -> None:
     app.job_queue.run_daily(handlers.daily_job, time=post_time, name="daily-digest")
     # once, a minute after start: fill the riders' progress chart if it has no past yet
     app.job_queue.run_once(handlers.history_job, when=60, name="history-backfill")
+    from kitebot import livetrack
+    app.job_queue.run_repeating(livetrack.livetrack_job, interval=livetrack.poll_interval(),
+                                first=15, name="livetrack")
+    if livetrack.mail_settings():
+        log.info("LiveTrack: reading %s for Garmin links", livetrack.mail_settings().host)
     from kitebot import hapush
     ha = hapush.ha_settings()
     if ha:

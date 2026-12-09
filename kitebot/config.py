@@ -192,6 +192,10 @@ class Settings:
     webapp_host: str = "0.0.0.0"
     webapp_url: str = ""         # public https:// address, e.g. the Cloudflare Tunnel hostname
     webapp_short_name: str = ""  # BotFather /newapp short name, for t.me/<bot>/<name> links
+    # Garmin LiveTrack (see README "LiveTrack"); the mailbox itself is in .env.
+    livetrack_chats: list = field(default_factory=list)  # empty = subscribed group chats
+    livetrack_pin: bool = True    # also a moving Telegram live-location pin
+    livetrack_names: list = field(default_factory=list)  # Garmin display names; empty = any
 
 
 _SHORT_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
@@ -251,6 +255,12 @@ def load_settings() -> Settings:
                          f"got {s.default_cell!r}")
     s.digest_map = bool(raw.get("digest_map", s.digest_map))
     _parse_webapp(raw, s)
+    try:
+        s.livetrack_chats = [int(x) for x in raw.get("livetrack_chats") or []]
+    except (TypeError, ValueError) as exc:
+        raise SystemExit("config.yaml livetrack_chats must be a list of chat ids") from exc
+    s.livetrack_pin = bool(raw.get("livetrack_pin", s.livetrack_pin))
+    s.livetrack_names = [str(x).strip() for x in raw.get("livetrack_names") or [] if str(x).strip()]
     return s
 
 

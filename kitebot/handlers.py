@@ -83,6 +83,10 @@ HELP_LV = """\
 /setrecord Vārds 6.2 — labot rekordu manuāli (adminiem)
 /backfill 12 — ielādēt braucēju vēsturi progresa grafikam (adminiem)
 
+<b>LiveTrack</b>
+/livetrack &lt;saite&gt; — rādīt Garmin LiveTrack čatā un kartē (adminiem)
+/livetrack — aktīvās sesijas · /livetrack stop — beigt
+
 /id — čata un lietotāja ID
 
 Vēja dati: open-meteo.com · braucēju statistika: woosports.com
@@ -2006,6 +2010,7 @@ def bot_commands(settings) -> list:
         BotCommand("woorider", "pievienot WOO braucēju (adminiem)"),
         BotCommand("surfrider", "pievienot Surfr braucēju (adminiem)"),
         BotCommand("setrecord", "labot braucēja rekordu (adminiem)"),
+        BotCommand("livetrack", "Garmin LiveTrack čatā un kartē (adminiem)"),
         BotCommand("backfill", "ielādēt braucēju vēsturi grafikam (adminiem)"),
         BotCommand("delspot", "dzēst spotu"),
         BotCommand("id", "čata un lietotāja ID"),
@@ -2086,7 +2091,53 @@ async def cmd_backfill(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     context.application.create_task(run())
 
 
+# --- Garmin LiveTrack ---------------------------------------------------------------
+
+LIVETRACK_USAGE_LV = ("Atsūti Garmin LiveTrack saiti: /livetrack https://livetrack.garmin.com/session/…/token/…\n"
+                      "Labāk privātā čatā ar botu — saite ļauj sekot līdz sesijas beigām.")
+
+
+async def cmd_livetrack(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    from . import livetrack
+    msg = update.effective_message
+    if msg is None:
+        return
+    settings = config.load_settings()
+    if not await _can_configure(update, context, settings):
+        return
+    args = context.args or []
+    live = [r for r in livetrack.all_sessions() if not r.get("ended")]
+    if not args:
+        if not live:
+            await msg.reply_text("Nav aktīvu LiveTrack sesiju.\n\n" + LIVETRACK_USAGE_LV)
+            return
+        lines = [f"📍 {r.get('name') or livetrack.DEFAULT_NAME_LV}: {len(r['points'])} punkti"
+                 for r in live]
+        await msg.reply_text("\n".join(lines))
+        return
+    if args[0].lower() == "stop":
+        client_bot = context.bot
+        for rec in live:
+            await livetrack._finish(client_bot, settings, rec)
+            livetrack.save(rec)
+        await msg.reply_text(f"Beidzu {len(live)} sesiju(-as)." if live else "Nebija ko beigt.")
+        return
+    links = livetrack.find_links(" ".join(args))
+    if not links:
+        await msg.reply_text(LIVETRACK_USAGE_LV)
+        return
+    added = [sid for sid, token in links if livetrack.add_session(sid, token, "chat")]
+    if not added:
+        await msg.reply_text("Šai sesijai jau sekoju.")
+        return
+    await msg.reply_text("📍 Sekoju — ziņa ar karti parādīsies čatā pēc pirmās atjaunošanas.")
+    if context.job_queue is not None:
+        context.job_queue.run_once(livetrack.livetrack_job, when=1, name="livetrack-now")
+
+
 async def post_shutdown(app: Application) -> None:
+    from . import livetrack
+    await livetrack.close()
     if "webapp_runner" in app.bot_data:
         from . import webapp
         await webapp.stop(app)
@@ -2117,6 +2168,7 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("surfrider", cmd_surfrider))
     app.add_handler(CommandHandler("setrecord", cmd_setrecord))
     app.add_handler(CommandHandler("backfill", cmd_backfill))
+    app.add_handler(CommandHandler("livetrack", cmd_livetrack))
     app.add_handler(CommandHandler("subscribe", cmd_subscribe))
     app.add_handler(CommandHandler("myspots", cmd_myspots))
     app.add_handler(CommandHandler("unsubscribe", cmd_unsubscribe))

@@ -1,0 +1,374 @@
+"""Garmin LiveTrack: link and point parsing, mail filtering, the poll round
+(post, pin, end) with a fake Garmin and a fake bot, and the Mini App API."""
+from __future__ import annotations
+
+import asyncio
+import json
+from email.message import EmailMessage
+from types import SimpleNamespace
+
+import pytest
+
+from kitebot import config, livetrack
+from kitebot.config import Settings, Subscription
+
+SID = "0b6f3a2c-1d2e-4f50-8a9b-0c1d2e3f4a5b"
+TOKEN = "AbC123xyz"
+LINK = f"https://livetrack.garmin.com/session/{SID}/token/{TOKEN}"
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "SUBSCRIPTIONS_FILE", tmp_path / "subscriptions.json")
+    monkeypatch.setattr(livetrack, "LIVETRACK_DIR", tmp_path / "livetrack")
+    return tmp_path
+
+
+def point(t_iso: str, lat: float, lon: float, speed=None, events=None) -> dict:
+    fit = {"speedMetersPerSec": speed} if speed is not None else {}
+    if events:
+        fit["eventTypes"] = events
+    return {"dateTime": t_iso, "position": {"lat": lat, "lon": lon}, "fitnessPointData": fit}
+
+
+# --- parsing ----------------------------------------------------------------------
+
+def test_find_links_html_escaped_and_deduplicated():
+    body = (f'<a href="{LINK}?utm=1&amp;x=2">Skatīt</a> and again {LINK}\n'
+            "https://livetrack.garmin.com/session/zzz/token/abc is not one")
+    assert livetrack.find_links(body) == [(SID, TOKEN)]
+
+
+def test_find_links_ignores_other_hosts():
+    assert livetrack.find_links(f"https://evil.example/session/{SID}/token/{TOKEN}") == []
+
+
+def test_parse_time_ms_handles_nanoseconds_and_numbers():
+    assert livetrack.parse_time_ms("2026-06-01T10:00:00.123456789Z") == 1780308000123
+    assert livetrack.parse_time_ms("2026-06-01T10:00:00Z") == 1780308000000
+    assert livetrack.parse_time_ms(1780308000) == 1780308000000
+    assert livetrack.parse_time_ms(1780308000123) == 1780308000123
+    assert livetrack.parse_time_ms("not a time") is None
+
+
+def test_parse_points_skips_bad_points_and_sees_end():
+    payload = {"trackPoints": [
+        point("2026-06-01T10:00:10Z", 57.1, 24.1, 5.5),
+        point("2026-06-01T10:00:00Z", 57.0, 24.0),
+        {"dateTime": "2026-06-01T10:00:20Z", "position": {"lat": 0, "lon": 0}},
+        {"position": {"lat": 57.2, "lon": 24.2}},
+        point("2026-06-01T10:00:30Z", 57.3, 24.3, events=["END"]),
+    ]}
+    points, ended = livetrack.parse_points(payload)
+    assert [p[1] for p in points] == [57.0, 57.1, 57.3]
+    assert points[1][3] == 5.5 and points[0][3] is None
+    assert ended
+
+
+def test_parse_points_accepts_plain_list_and_top_level_fields():
+    points, ended = livetrack.parse_points(
+        [{"timestamp": 1780308000000, "latitude": 57.0, "longitude": 24.0, "speed": 3}])
+    assert points == [[1780308000000, 57.0, 24.0, 3.0]] and not ended
+
+
+def test_merge_points_keeps_only_newer():
+    have = [[1, 57, 24, None], [2, 57, 24, None]]
+    assert livetrack.merge_points(have, [[2, 0, 0, None], [3, 1, 1, None]])[-1][0] == 3
+    assert len(livetrack.merge_points(have, [[1, 0, 0, None]])) == 2
+
+
+def test_stats_and_summary():
+    # ~1.11 km due north in 5 minutes, watch speed peaks at 10 m/s
+    pts = [[0, 57.0, 24.0, 2.0], [300_000, 57.01, 24.0, 10.0]]
+    s = livetrack.stats(pts)
+    assert 1100 < s["distance_m"] < 1120 and s["duration_s"] == 300 and s["max_speed"] == 10.0
+    assert livetrack.summary_lv(pts) == "1,1 km · 5 min · max 36 km/h"
+
+
+def test_stats_without_watch_speed_ignores_jitter():
+    pts = [[0, 57.0, 24.0, None], [1000, 57.001, 24.0, None], [30_000, 57.002, 24.0, None]]
+    assert livetrack.stats(pts)["max_speed"] == pytest.approx(222.4 / 30, rel=0.02)
+
+
+def test_session_info_fallbacks():
+    info = livetrack.session_info({"userDisplayName": "Rūdis", "start": "2026-06-01T10:00:00Z",
+                                   "viewable": False})
+    assert info == {"name": "Rūdis", "start": 1780308000000, "end": None, "viewable": False}
+
+
+# --- mail -------------------------------------------------------------------------
+
+def mail(sender: str, body: str) -> bytes:
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["Subject"] = "LiveTrack"
+    msg.set_content("plain part")
+    msg.add_alternative(f"<html><body>{body}</body></html>", subtype="html")
+    return msg.as_bytes()
+
+
+def test_links_in_message_only_from_allowed_senders():
+    senders = ("noreply@garmin.com",)
+    good = mail("Garmin <noreply@garmin.com>", f'<a href="{LINK}">open</a>')
+    assert livetrack.links_in_message(good, senders) == [(SID, TOKEN)]
+    assert livetrack.links_in_message(mail("x@example.com", LINK), senders) == []
+
+
+def test_mail_settings_need_all_three(monkeypatch):
+    for k in ("LIVETRACK_IMAP_HOST", "LIVETRACK_IMAP_USER", "LIVETRACK_IMAP_PASSWORD"):
+        monkeypatch.delenv(k, raising=False)
+    assert livetrack.mail_settings() is None
+    monkeypatch.setenv("LIVETRACK_IMAP_HOST", "imap.example.com")
+    monkeypatch.setenv("LIVETRACK_IMAP_USER", "bot@example.com")
+    monkeypatch.setenv("LIVETRACK_IMAP_PASSWORD", "app-password")
+    monkeypatch.setenv("LIVETRACK_SENDERS", "noreply@garmin.com, Other@Garmin.com")
+    ms = livetrack.mail_settings()
+    assert ms.port == 993 and ms.senders == ("noreply@garmin.com", "other@garmin.com")
+
+
+# --- storage ----------------------------------------------------------------------
+
+def test_add_session_once_and_public_view_hides_token():
+    rec = livetrack.add_session(SID.upper(), TOKEN, "chat")
+    assert rec["id"] == SID
+    assert livetrack.add_session(SID, TOKEN, "mail") is None
+    rec["points"] = [[1000, 57.0, 24.0, None], [2000, 57.1, 24.1, 4.0]]
+    view = livetrack.public_view(rec, since=1000)
+    assert "token" not in json.dumps(view) and TOKEN not in json.dumps(view)
+    assert view["points"] == [[2000, 57.1, 24.1, 4.0]] and view["count"] == 2
+
+
+def test_load_refuses_odd_ids():
+    assert livetrack.load("../../etc/passwd") is None
+
+
+def test_prune_keeps_live_sessions(monkeypatch):
+    for i in range(4):
+        rec = livetrack.add_session(f"{i:08x}-aaaa", TOKEN, "chat", now=1000 + i)
+        rec["ended"] = i < 3
+        livetrack.save(rec)
+    livetrack.prune(keep=1)
+    left = {r["id"] for r in livetrack.all_sessions()}
+    assert left == {"00000003-aaaa", "00000002-aaaa"}
+
+
+def test_targets_default_to_subscribed_groups():
+    config._save_subscriptions([Subscription(-100, 7), Subscription(-100, 7), Subscription(55)])
+    assert livetrack.targets(Settings()) == [(-100, 7)]
+    assert livetrack.targets(Settings(livetrack_chats=[-5])) == [(-5, None)]
+
+
+def test_map_markup_group_private_and_fallback():
+    rec = {"id": SID, "token": TOKEN}
+    s = Settings(webapp_url="https://kite.example.com", webapp_short_name="prognoze")
+    group = livetrack.map_markup(s, -100, "KiteBot", rec, False).inline_keyboard[0][0]
+    assert group.url == f"https://t.me/KiteBot/prognoze?startapp=live_{SID}"
+    dm = livetrack.map_markup(s, 42, "KiteBot", rec, True).inline_keyboard[0][0]
+    assert dm.web_app.url == f"https://kite.example.com/#/live/{SID}"
+    assert dm.text == livetrack.MAP_BUTTON_DONE_LV
+    bare = livetrack.map_markup(Settings(), -100, "KiteBot", rec, False).inline_keyboard[0][0]
+    assert bare.url == LINK
+    assert len(f"live_{SID}") <= 64  # Telegram's startapp limit
+
+
+# --- poll round -------------------------------------------------------------------
+
+class FakeGarmin:
+    def __init__(self):
+        self.info = {"name": "Rūdis", "start": 1_000, "end": None, "viewable": True}
+        self.batches: list = []
+        self.calls: list = []
+
+    async def session(self, sid, token):
+        return dict(self.info)
+
+    async def points(self, sid, token, after):
+        self.calls.append(after)
+        return self.batches.pop(0) if self.batches else ([], False)
+
+
+class FakeBot:
+    username = "KiteBot"
+
+    def __init__(self):
+        self.log: list = []
+        self._id = 100
+
+    def _msg(self):
+        self._id += 1
+        return SimpleNamespace(message_id=self._id)
+
+    async def send_message(self, **kw):
+        self.log.append(("send", kw["chat_id"], kw["text"]))
+        return self._msg()
+
+    async def send_location(self, **kw):
+        self.log.append(("pin", kw["chat_id"], kw["latitude"], kw["live_period"]))
+        return self._msg()
+
+    async def edit_message_live_location(self, **kw):
+        self.log.append(("move", kw["chat_id"], kw["latitude"]))
+
+    async def stop_message_live_location(self, **kw):
+        self.log.append(("stop", kw["chat_id"]))
+
+    async def edit_message_text(self, **kw):
+        self.log.append(("edit", kw["chat_id"], kw["text"]))
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_poll_round_posts_moves_and_finishes():
+    settings = Settings(livetrack_chats=[-100])
+    bot, garmin = FakeBot(), FakeGarmin()
+    rec = livetrack.add_session(SID, TOKEN, "mail", now=1)
+    now = 10_000
+
+    garmin.batches.append(([[2_000, 57.0, 24.0, 3.0]], False))
+    run(livetrack.poll_session(bot, settings, garmin, rec, now_ms=now))
+    assert rec["name"] == "Rūdis" and len(rec["points"]) == 1
+    assert bot.log[0][0] == "send" and "Rūdis" in bot.log[0][2]
+    assert bot.log[1] == ("pin", -100, 57.0, livetrack.LIVE_FOREVER)
+
+    run(livetrack.poll_session(bot, settings, garmin, rec, now_ms=now))  # nothing new
+    assert garmin.calls[-1] == 2_000 and len(bot.log) == 2
+
+    garmin.batches.append(([[3_000, 57.01, 24.0, 9.0]], True))
+    run(livetrack.poll_session(bot, settings, garmin, rec, now_ms=now))
+    kinds = [e[0] for e in bot.log]
+    assert kinds == ["send", "pin", "move", "stop", "edit"]
+    assert rec["ended"] and "pabeidza" in bot.log[-1][2]
+    assert sum(1 for e in bot.log if e[0] == "send") == 1
+
+
+def test_poll_without_pin_setting():
+    bot, garmin = FakeBot(), FakeGarmin()
+    rec = livetrack.add_session(SID, TOKEN, "chat")
+    garmin.batches.append(([[2_000, 57.0, 24.0, None]], False))
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1], livetrack_pin=False),
+                               garmin, rec, now_ms=10_000))
+    assert [e[0] for e in bot.log] == ["send"]
+
+
+def test_poll_ends_when_garmin_end_time_passed():
+    bot, garmin = FakeBot(), FakeGarmin()
+    garmin.info["end"] = 5_000
+    rec = livetrack.add_session(SID, TOKEN, "chat")
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]), garmin, rec, now_ms=10_000))
+    assert rec["ended"]
+
+
+def test_poll_ignores_names_not_allowed():
+    bot, garmin = FakeBot(), FakeGarmin()
+    rec = livetrack.add_session(SID, TOKEN, "mail")
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1], livetrack_names=["Anna"]),
+                               garmin, rec, now_ms=10_000))
+    assert rec["ended"] and rec["error"] == "name" and bot.log == []
+
+
+def test_poll_protected_link_stops_quietly():
+    class Locked(FakeGarmin):
+        async def session(self, sid, token):
+            raise livetrack.Protected(sid)
+    bot = FakeBot()
+    rec = livetrack.add_session(SID, TOKEN, "mail")
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]), Locked(), rec, now_ms=10_000))
+    assert rec["ended"] and rec["error"] == "protected" and bot.log == []
+
+
+def test_poll_survives_garmin_errors():
+    class Broken(FakeGarmin):
+        async def session(self, sid, token):
+            raise RuntimeError("boom")
+    bot = FakeBot()
+    rec = livetrack.add_session(SID, TOKEN, "mail", now=1)
+    run(livetrack.poll_session(bot, Settings(livetrack_chats=[-1]), Broken(), rec, now_ms=10_000))
+    assert rec["fails"] == 1 and not rec["ended"]
+
+
+# --- Garmin client against a fake transport ------------------------------------------
+
+def test_client_sends_csrf_and_begin():
+    httpx = pytest.importorskip("httpx")
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.path.startswith("/session/"):
+            return httpx.Response(200, text='<meta name="csrf-token" content="CSRF1">')
+        if request.url.path == f"/api/v2/sessions/{SID}":
+            return httpx.Response(200, json={"userDisplayName": "Rūdis"})
+        return httpx.Response(200, json={"trackPoints": [point("2026-06-01T10:00:00Z", 57, 24)]})
+
+    async def go():
+        client = livetrack.LiveTrackClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        info = await client.session(SID, TOKEN)
+        pts, _ = await client.points(SID, TOKEN, 1780308000000)
+        await client.aclose()
+        return info, pts
+
+    info, pts = run(go())
+    assert info["name"] == "Rūdis" and len(pts) == 1
+    api = [r for r in seen if r.url.path.startswith("/api/")]
+    assert all(r.headers["livetrack-csrf-token"] == "CSRF1" for r in api)
+    assert api[-1].url.params["begin"] == "2026-06-01T10:00:00.001Z"
+    assert api[-1].url.params["token"] == TOKEN
+
+
+def test_client_access_code_raises_protected():
+    httpx = pytest.importorskip("httpx")
+
+    def handler(request):
+        if request.url.path.startswith("/session/"):
+            return httpx.Response(200, text="")
+        return httpx.Response(403, text='{"errorCode": 1009}')
+
+    async def go():
+        client = livetrack.LiveTrackClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        try:
+            await client.session(SID, TOKEN)
+        finally:
+            await client.aclose()
+
+    with pytest.raises(livetrack.Protected):
+        run(go())
+
+
+# --- Mini App API -------------------------------------------------------------------
+
+def test_live_api(monkeypatch):
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from kitebot import webapp
+    from tests.test_webapp import TOKEN as BOT_TOKEN, signed
+
+    rec = livetrack.add_session(SID, TOKEN, "mail")
+    rec["name"] = "Rūdis"
+    rec["points"] = [[1000, 57.0, 24.0, None], [2000, 57.1, 24.1, 4.0]]
+    livetrack.save(rec)
+
+    async def allowed(user_id, settings):
+        return user_id == 42
+
+    async def go():
+        app = webapp.build_app(BOT_TOKEN, allowed, settings_loader=Settings)
+        async with TestClient(TestServer(app)) as client:
+            hdr = {webapp.INIT_DATA_HEADER: signed()}
+            r = await client.get("/api/live", headers=hdr)
+            listing = await r.json()
+            r = await client.get(f"/api/live/{SID}?since=1000", headers=hdr)
+            one = await r.json()
+            missing = await client.get("/api/live/deadbeef-0000", headers=hdr)
+            anon = await client.get(f"/api/live/{SID}")
+            stranger = await client.get(f"/api/live/{SID}",
+                                        headers={webapp.INIT_DATA_HEADER: signed(user_id=7)})
+            return listing, one, missing.status, anon.status, stranger.status
+
+    listing, one, missing, anon, stranger = run(go())
+    assert listing["sessions"][0]["name"] == "Rūdis"
+    assert one["points"] == [[2000, 57.1, 24.1, 4.0]] and TOKEN not in json.dumps(one)
+    assert (missing, anon, stranger) == (404, 401, 403)

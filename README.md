@@ -110,6 +110,7 @@ Work the same in groups and in private chats.
 | `/riders` | Manage tracked riders: records per rider, 🔗 merge WOO+Surfr, 🗑 delete (admins) |
 | `/subscribe` / `/unsubscribe` | Enable/disable the daily digest in the current chat (works inside forum topics too) |
 | `/myspots` | Toggle buttons: which spots this chat's daily digest covers (none selected = all) |
+| `/livetrack <link>` | Admin: follow a Garmin LiveTrack session in the chat and on the Mini App map; `/livetrack` lists live ones, `/livetrack stop` ends them (see [LiveTrack](#livetrack-optional)) |
 | `/id` | Show chat id, user id and subscription status |
 | `/help` | Command overview |
 
@@ -362,6 +363,52 @@ an hour). Every API call carries Telegram's signed `initData`, checked against
 the bot token (HMAC-SHA256) and refused when older than 24 h, so the address
 alone gives nothing away. Forecasts are fetched at most once per 10 minutes
 however many people look.
+
+## LiveTrack (optional)
+
+Shows a rider's Garmin LiveTrack in the chat and on a live map in the Mini App.
+
+How it works:
+
+1. The watch (Fenix, Forerunner, …) starts LiveTrack with the activity. Turn on
+   **Auto Start** in Garmin Connect → LiveTrack. Garmin Connect on the phone
+   sends the invite mail, with a link like
+   `https://livetrack.garmin.com/session/<id>/token/<token>`.
+2. The bot reads that mailbox over IMAP every minute (`LIVETRACK_IMAP_*` in
+   `.env`), takes only unread mail from `LIVETRACK_SENDERS`
+   (`noreply@garmin.com` by default) and marks it read. An admin can also send
+   `/livetrack <link>` to the bot.
+3. Every `LIVETRACK_POLL_S` seconds (20) the bot asks Garmin for new track
+   points and stores them in `data/livetrack/<id>.json`.
+4. On the first round it posts "📍 <name> ir uz ūdens" with a **🗺 Dzīvā karte**
+   button to `livetrack_chats` (default: every subscribed group chat), plus a
+   Telegram live-location pin that moves with each new point
+   (`livetrack_pin: false` turns the pin off).
+5. When Garmin ends the session (end time passed, `END` event, or no point for
+   3 h) the pin stops and the message becomes a summary: distance, time, top
+   speed. The map stays in the Mini App (Braucēji → LiveTrack braucieni).
+
+The map page (`#/live/<id>`, opened from groups with `?startapp=live_<id>`)
+asks the bot for new points every 10 s and follows the last one. Without the
+Mini App the button opens Garmin's own LiveTrack page.
+
+Setup:
+
+- Make a mailbox only for the bot (e.g. a new Gmail account with an app
+  password). Put it in `.env` and restart.
+- In Garmin Connect → LiveTrack, add that address as a contact and turn on Auto
+  Start for the activity. **Don't** set a LiveTrack access code: the bot cannot
+  open protected links.
+- Optional: `livetrack_names: ["Your Garmin name"]` in `config.yaml`, so only
+  your sessions are posted even if someone else's invite reaches the mailbox.
+
+Limits:
+
+- Points arrive only as often as Garmin uploads them, about every 30–60 s.
+- The watch must be in Bluetooth range of the phone. A phone left on the beach
+  means no points.
+- The LiveTrack API is undocumented (docs/ASSUMPTIONS.md). If it changes, the
+  map stays empty, but the button still opens Garmin's own page.
 
 ## MCP (optional)
 

@@ -761,6 +761,32 @@ async def handle_profile_post(request: web.Request) -> web.Response:
     return _json(profile_payload(config.update_profile(user["id"], **fields), settings))
 
 
+async def handle_live_list(request: web.Request) -> web.Response:
+    """Stored LiveTrack sessions, newest first (no tokens, no points)."""
+    auth = await _authorize(request)
+    if isinstance(auth, web.Response):
+        return auth
+    from . import livetrack
+    return _json({"sessions": [livetrack.summary_row(r) for r in livetrack.all_sessions()[:20]]})
+
+
+async def handle_live(request: web.Request) -> web.Response:
+    """One session's track; `since` (ms) sends only newer points, so the map
+    page can ask every few seconds."""
+    auth = await _authorize(request)
+    if isinstance(auth, web.Response):
+        return auth
+    from . import livetrack
+    rec = livetrack.load(request.match_info["sid"])
+    if rec is None:
+        return _error(404, "Šādas LiveTrack sesijas nav.")
+    try:
+        since = int(request.query.get("since", "0"))
+    except ValueError:
+        since = 0
+    return _json(livetrack.public_view(rec, since))
+
+
 async def handle_index(request: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
@@ -797,6 +823,8 @@ def build_app(token: str, access, *, cache: "ForecastCache | None" = None,
     app.router.add_post("/api/spots/delete", handle_spot_delete)
     app.router.add_get("/api/profile", handle_profile_get)
     app.router.add_post("/api/profile", handle_profile_post)
+    app.router.add_get("/api/live", handle_live_list)
+    app.router.add_get("/api/live/{sid}", handle_live)
     app.router.add_get("/healthz", handle_health)
     app.router.add_static("/static", STATIC_DIR)
     app.on_response_prepare.append(_security_headers)

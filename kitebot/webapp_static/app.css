@@ -192,3 +192,14 @@ main { padding-bottom: 88px; }
 
 .key { white-space: nowrap; }
 a.btn { text-decoration: none; text-align: center; }
+
+/* LiveTrack map */
+.live-map { height: 58vh; min-height: 300px; margin-bottom: 10px; }
+.live-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; text-align: center; }
+.live-stats b { display: block; font-size: 17px; }
+.live-stats span { color: var(--hint); font-size: 12px; }
+.live-status { margin: 6px 0 0; text-align: center; }
+.live-follow { margin: 10px 2px; }
+.live-list .row { padding: 10px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.live-list .row:last-child { border-bottom: 0; }
+.live-link { margin-top: 12px; }

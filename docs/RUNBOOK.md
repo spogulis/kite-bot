@@ -12,6 +12,8 @@ Live install: a clone on the home server, run with Docker Compose by its owner.
 | MCP on | `MCP_TOKEN` in `.env` (24+ chars), restart; give the same token to the chat app (its `mcp.json`) |
 | HA sensors on | `HA_URL`, `HA_TOKEN` in `.env` (dedicated long-lived token) |
 | Re-read rider history | admin `/backfill [months]` (up to 24, ~2 min per month) |
+| LiveTrack on | `LIVETRACK_IMAP_HOST/USER/PASSWORD` in `.env` (dedicated mailbox, app password), restart; that address as a LiveTrack contact in Garmin Connect |
+| Follow a LiveTrack by hand | admin `/livetrack <link>`; `/livetrack` lists live ones, `/livetrack stop` ends them |
 | Bump cloudflared | change the pinned tag in `compose.yaml`, `docker compose up -d` |
 
 Backup: `data/` and `config.yaml`.
@@ -31,3 +33,7 @@ A chat app whose compose uses `kitebot-mcp` as an external network: start kite-b
 | Other public routes on the tunnel down | This compose (cloudflared) stopped | Start it |
 | HA sensors vanish after HA restart | `/api/states` isn't persisted by HA | They return on the next push |
 | Chat app can't start | `kitebot-mcp` network missing | Start kite-bot |
+| LiveTrack never posts | Mailbox not set, wrong app password, or invite from another sender | `docker compose logs kitebot \| grep -i livetrack`; check `LIVETRACK_SENDERS`; test with `/livetrack <link>` |
+| Log: "needs an access code" | LiveTrack access code set in Garmin Connect | Remove the code |
+| Post appears, map stays empty | Garmin changed its LiveTrack JSON | Logs show `poll failed`; update `livetrack.py` (docs/ASSUMPTIONS.md) |
+| Pin stopped moving mid-session | Watch out of Bluetooth range of the phone | Carry the phone; points resume when back in range |

@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-09 · Garmin LiveTrack through the bot: invite mail + polling, map in the Mini App
+The watch's own LiveTrack, so the native Kiteboarding profile is kept. Its only way out
+is the invite mail, so the bot reads a dedicated mailbox over IMAP (stdlib, no webhook,
+no new open port). Points come from the undocumented JSON the share page uses. The map
+is a Mini App page polling every 10 s; the Garmin token never reaches the browser.
+Rejected: a Connect IQ watch app (would replace the native activity profile; a data field
+can only send in the background, every 5 min at most); Telegram's own live location from
+the phone (not started from the watch); Server-Sent Events (polling is simpler through
+the tunnel and Garmin is slower than 10 s anyway).
+
 ## 2026-11-28 · Read-only MCP server on its own Docker network
 The tunnel never reaches it; chat apps join `kitebot-mcp` as external.
 

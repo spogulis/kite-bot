@@ -17,6 +17,8 @@ flowchart LR
   end
   HA["Home Assistant<br/>POST /api/states"]
   CHAT["AI chat app<br/>(joins kitebot-mcp)"]
+  MAIL["Bot's mailbox<br/>IMAP, Garmin invites"]
+  GLT["livetrack.garmin.com<br/>undocumented JSON"]
   IPP["other services<br/>(other hostnames on the same tunnel)"]
   INTERNET((Internet / Telegram Mini App))
 
@@ -29,6 +31,8 @@ flowchart LR
   INTERNET --> CF --> WEB
   CF -.dashboard-managed route.-> IPP
   CHAT --> MCP
+  BOT -->|every 60 s, livetrack.py| MAIL
+  BOT -->|every LIVETRACK_POLL_S| GLT
 ```
 
 ## Code map
@@ -43,6 +47,7 @@ flowchart LR
 | `kitebot/woo.py`, `surfr.py`, `history.py` | rider recap and history backfill |
 | `kitebot/webapp.py`, `webapp_static/`, `digestmap.py` | Mini App, map digest |
 | `kitebot/mcp.py` | read-only MCP tools |
+| `kitebot/livetrack.py` | Garmin LiveTrack: IMAP watcher, Garmin poller, chat post + live pin, `data/livetrack/` |
 | `kitebot/hapush.py` | Home Assistant sensors |
 | `kitebot/config.py` | config.yaml + data state |
 

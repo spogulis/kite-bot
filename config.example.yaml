@@ -34,6 +34,11 @@ day_end_hour: 20
 # webapp_url: "https://kite.example.com"   # the Cloudflare Tunnel hostname
 # webapp_short_name: "prognoze"            # BotFather /newapp name, for buttons in groups
 
+# Garmin LiveTrack (optional, README "LiveTrack"); the mailbox is in .env.
+# livetrack_chats: []        # chat ids to post to; empty = every subscribed group chat
+# livetrack_pin: true        # also a moving Telegram live-location pin
+# livetrack_names: []        # Garmin display names allowed; empty = anyone whose link arrives
+
 # Telegram user ids that may edit spots and (un)subscribe chats, wherever they
 # write. Empty list = group admins may manage in groups, anyone in a private
 # chat. Find your id with /id. Example: [12345678]
