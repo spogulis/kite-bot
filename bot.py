@@ -61,6 +61,8 @@ def main() -> None:
 
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # the 20 s LiveTrack job would log two lines per run otherwise
+    logging.getLogger("apscheduler").setLevel(logging.WARNING)
 
     _load_dotenv()
 
