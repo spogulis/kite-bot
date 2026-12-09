@@ -385,10 +385,15 @@ class LiveTrackClient:
         return session_info(await self._get(f"/api/v2/sessions/{sid}", {"token": token},
                                             sid, token))
 
-    async def points(self, sid: str, token: str, after_ms: "int | None") -> tuple:
+    async def points(self, sid: str, token: str, after_ms: "int | None",
+                     start_ms: "int | None" = None) -> tuple:
+        """New points after `after_ms`; the first call starts at the session
+        start. Garmin answers an empty list when `begin` is missing."""
         params = {"token": token}
         if after_ms is not None:
             params["begin"] = _iso_ms(after_ms + 1)
+        elif start_ms is not None:
+            params["begin"] = _iso_ms(start_ms)
         payload = await self._get(f"/api/sessions/{sid}/track-points/common", params, sid, token)
         points, ended = parse_points(payload)
         return points, ended, sorted(activity_types(payload))
@@ -396,8 +401,11 @@ class LiveTrackClient:
     async def raw(self, sid: str, token: str) -> dict:
         """Garmin's replies as they are, for `python -m kitebot.livetrack inspect`."""
         session = await self._get(f"/api/v2/sessions/{sid}", {"token": token}, sid, token)
-        points = await self._get(f"/api/sessions/{sid}/track-points/common", {"token": token},
-                                 sid, token)
+        params = {"token": token}
+        start = session_info(session).get("start")
+        if start is not None:
+            params["begin"] = _iso_ms(start)
+        points = await self._get(f"/api/sessions/{sid}/track-points/common", params, sid, token)
         raw_points = points.get("trackPoints") if isinstance(points, dict) else points
         if isinstance(raw_points, list) and len(raw_points) > 2:
             raw_points = [raw_points[0], raw_points[-1]]
@@ -608,7 +616,8 @@ async def poll_session(bot, settings, client: LiveTrackClient, rec: dict,
     try:
         info = await client.session(sid, token)
         after = rec["points"][-1][0] if rec["points"] else None
-        new, saw_end, point_types = await client.points(sid, token, after)
+        new, saw_end, point_types = await client.points(
+            sid, token, after, info.get("start") or rec.get("start"))
         rec["fails"] = 0
     except Protected:
         log.warning("LiveTrack %s needs an access code: turn it off in Garmin Connect", sid)

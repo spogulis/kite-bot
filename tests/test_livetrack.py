@@ -181,12 +181,14 @@ class FakeGarmin:
                      "types": ["kiteboarding_v2"]}
         self.batches: list = []
         self.calls: list = []
+        self.starts: list = []
 
     async def session(self, sid, token):
         return dict(self.info)
 
-    async def points(self, sid, token, after):
+    async def points(self, sid, token, after, start=None):
         self.calls.append(after)
+        self.starts.append(start)
         points, ended = self.batches.pop(0) if self.batches else ([], False)
         return points, ended, []
 
@@ -236,6 +238,7 @@ def test_poll_round_posts_moves_and_finishes():
     assert bot.log[0][0] == "send" and "Rūdis" in bot.log[0][2]
     assert bot.log[1] == ("pin", -100, 57.0, livetrack.LIVE_FOREVER)
 
+    assert garmin.calls[0] is None and garmin.starts[0] == 1_000  # first fetch from session start
     run(livetrack.poll_session(bot, settings, garmin, rec, now_ms=now))  # nothing new
     assert garmin.calls[-1] == 2_000 and len(bot.log) == 2
 
@@ -427,7 +430,7 @@ def test_poll_waits_for_unknown_type_then_never_posts():
 
 def test_poll_type_from_points_counts():
     class PointTyped(FakeGarmin):
-        async def points(self, sid, token, after):
+        async def points(self, sid, token, after, start=None):
             return [[2_000, 57.0, 24.0, None]], False, ["kiteboarding"]
     bot, garmin = FakeBot(), PointTyped()
     garmin.info["types"] = []
@@ -445,3 +448,22 @@ def test_settings_activities(tmp_path, monkeypatch):
     assert config.load_settings().livetrack_activities == []
     cfg.write_text("livetrack_activities: [Kite, Wing]\n", encoding="utf-8")
     assert config.load_settings().livetrack_activities == ["kite", "wing"]
+
+
+def test_client_first_fetch_begins_at_session_start():
+    httpx = pytest.importorskip("httpx")
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.path.startswith("/session/"):
+            return httpx.Response(200, text='<meta name="csrf-token" content="C">')
+        return httpx.Response(200, json={"trackPoints": []})
+
+    async def go():
+        client = livetrack.LiveTrackClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        await client.points(SID, TOKEN, None, 1780308000000)
+        await client.aclose()
+
+    run(go())
+    assert seen[-1].url.params["begin"] == "2026-06-01T10:00:00.000Z"
