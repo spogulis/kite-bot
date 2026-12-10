@@ -3,9 +3,9 @@
 Uses the same backend the community leaderboard site
 (https://surfr-leaderboard.vercel.app) calls, with its public access token.
 Entries are per-session, sorted by value, with user id/name/country, spot and
-local timestamp. All four categories are per-jump bests, not session totals:
+local timestamp. All four categories are per-session bests, not totals:
 height (m), airtime (s), distance (m — the longest jump, not the distance
-ridden), speed (km/h). Undocumented API — treat every call as best-effort.
+ridden), speed (km/h). A session with no jumps is on the speed board only. Undocumented API — treat every call as best-effort.
 """
 from __future__ import annotations
 
@@ -89,8 +89,8 @@ def _item_user(item: dict) -> tuple:
 
 
 async def day_stats(token: str, date_str: str, rider_ids: set) -> dict:
-    """{rider_id: {"jump_distance_m", "height_m", "spot_name", "spot_country"}}
-    for one local date.
+    """{rider_id: {"height_m", "jump_distance_m", "speed_kmh", "spot_name",
+    "spot_country"}} for one local date.
 
     Entries are per-session; a rider's best session value wins. Every entry
     names its spot and the spot's country. Pages come sorted by value and the
@@ -99,6 +99,9 @@ async def day_stats(token: str, date_str: str, rider_ids: set) -> dict:
     "distance" leaderboard is the longest single jump in metres, and its API
     exposes no session totals. Nor is there a kite — entries carry only the
     board type, and session details need a signed-in user's token.
+    The speed board is read last: a session without a single jump (cruising,
+    foiling) appears on no other board, and was missed until 2026-12 (a
+    rider's Sunday at Zvejniekciems never reached the recap).
     """
     stats: dict = {}
 
@@ -119,6 +122,8 @@ async def day_stats(token: str, date_str: str, rider_ids: set) -> dict:
         await _scan(client, token, "height", "custom", collect("height_m"),
                     date_from=date_str, date_to=date_str)
         await _scan(client, token, "distance", "custom", collect("jump_distance_m"),
+                    date_from=date_str, date_to=date_str)
+        await _scan(client, token, "speed", "custom", collect("speed_kmh"),
                     date_from=date_str, date_to=date_str)
     return stats
 

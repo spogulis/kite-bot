@@ -499,12 +499,37 @@ def test_surfr_day_stats_keeps_the_spot_of_the_highest_jump(monkeypatch):
     }
 
     async def fake_page(client, token, category, period, page, date_from=None, date_to=None):
-        return boards[category] if page == 0 else []
+        return boards.get(category, []) if page == 0 else []
 
     monkeypatch.setattr(surfr, "_page", fake_page)
     stats = asyncio.run(surfr.day_stats("token", "2026-09-28", {"9"}))
     assert stats == {"9": {"height_m": 4.0, "jump_distance_m": 30.0,
                            "spot_name": "Engure", "spot_country": "LV"}}
+
+
+def test_surfr_day_stats_counts_a_session_without_jumps(monkeypatch):
+    """A rider who logged no jump is on the speed board only (2026-12-06,
+    Zvejniekciems); the recap still lists them, with their spot and speed."""
+    import asyncio
+
+    from kitebot import surfr, woo
+
+    async def fake_page(client, token, category, period, page, date_from=None, date_to=None):
+        if category != "speed" or page:
+            return []
+        return [{"user": {"id": 7}, "value": 25.6, "spotName": "Zvejniekciems",
+                 "spotCountry": "LV"}]
+
+    monkeypatch.setattr(surfr, "_page", fake_page)
+    day = asyncio.run(surfr.day_stats("token", "2026-12-06", {"7"}))
+    assert day == {"7": {"speed_kmh": 25.6, "spot_name": "Zvejniekciems", "spot_country": "LV"}}
+    riders = [{"name": "Kristina", "record_height_m": 3.8, "ids": {"surfr": "7"}}]
+    stats = {"surfr:7": day["7"]}
+    lines, _, changed = woo.summarize(riders, stats, ["Zvejniekciems"])
+    assert lines == ["🏄 Kristina — 💨 26 km/h · 📍 Zvejniekciems"]
+    assert not changed
+    [entry] = woo.session_entries(riders, stats, ["Zvejniekciems"])
+    assert entry["speed_kmh"] == 25.6 and entry["height_m"] is None
 
 
 def test_surfr_day_stats_reads_the_whole_board(monkeypatch):

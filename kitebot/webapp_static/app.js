@@ -525,7 +525,7 @@
     const rows = d.latest.entries.map((e) => {
       const parts = [
         e.height_m && `⬆️ ${dec(e.height_m)} m`, e.jump_distance_m && `↔️ ${dec(e.jump_distance_m)} m`,
-        e.distance_km && `🛣️ ${dec(e.distance_km)} km`, e.kite && `🪁 ${esc(e.kite)}`, e.spot && `📍 ${esc(e.spot)}`,
+        e.distance_km && `🛣️ ${dec(e.distance_km)} km`, e.speed_kmh && `💨 ${Math.round(e.speed_kmh)} km/h`, e.kite && `🪁 ${esc(e.kite)}`, e.spot && `📍 ${esc(e.spot)}`,
       ].filter(Boolean).join(" · ");
       return `<div class="rd"><b>${esc(e.name)}</b><div class="sub">${parts}</div></div>`;
     }).join("");

@@ -232,6 +232,7 @@ def riders_text(payload: dict, sessions: dict, days: int = 7) -> str:
             bits = [f"jump {_n(e['height_m'])} m" if e.get("height_m") else "",
                     f"jump distance {_n(e['jump_distance_m'])} m" if e.get("jump_distance_m") else "",
                     f"{_n(e['distance_km'])} km" if e.get("distance_km") else "",
+                    f"top speed {e['speed_kmh']:.0f} km/h" if e.get("speed_kmh") else "",
                     f"kite {e['kite']}" if e.get("kite") else "",
                     f"at {e['spot']}" if e.get("spot") else ""]
             out.append(f"- {day} {e.get('name')}: " + ", ".join(b for b in bits if b))
