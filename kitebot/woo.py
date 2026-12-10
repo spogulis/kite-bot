@@ -172,6 +172,7 @@ PROVIDER_LABELS = {"woo": "WOO", "surfr": "Surfr"}
 HEIGHT_ICON = "⬆️"
 JUMP_DISTANCE_ICON = "↔️"
 RIDDEN_ICON = "🛣️"
+SPEED_ICON = "💨"  # Surfr's top speed; the only reading for a session without jumps
 KITE_ICON = "🪁"
 SPOT_ICON = "📍"
 
@@ -279,7 +280,7 @@ def summarize(riders: list, stats: dict, known_spots=()) -> tuple:
     distance ridden and only Surfr reports jump distance, so those two parts
     come from whichever app has them. Metrics are marked with icons rather
     than named, always in the order height, jump distance, distance ridden,
-    then the kite (WOO only) and the spot of the best jump. known_spots are
+    top speed (Surfr only), then the kite (WOO only) and the spot of the best jump. known_spots are
     the configured spot names, used to tell a home spot from one abroad.
     Lines are ranked by jump height, highest first, so the section reads as a
     leaderboard; riders whose app reported no jump sink to the bottom in the
@@ -315,6 +316,9 @@ def summarize(riders: list, stats: dict, known_spots=()) -> tuple:
             distance = max((d.get("distance_m") or 0) for d in sources.values())
             if distance:
                 parts.append(f"{RIDDEN_ICON} {num(distance / 1000)} km")
+            speed = max((d.get("speed_kmh") or 0) for d in sources.values())
+            if speed:
+                parts.append(f"{SPEED_ICON} {speed:.0f} km/h")
             kite = next((d["kite"] for d in _best_jump_first(sources) if d.get("kite")), "")
             if kite:
                 parts.append(f"{KITE_ICON} {kite}")
@@ -341,7 +345,7 @@ def summarize(riders: list, stats: dict, known_spots=()) -> tuple:
 def session_entries(riders: list, stats: dict, known_spots=()) -> list:
     """One record per rider who rode, for the session log behind the Mini App's
     progress chart: the day's best jump height and jump distance, the distance
-    ridden in km, and the kite and spot of the best jump (None where no app
+    ridden in km, the top speed in km/h, and the kite and spot of the best jump (None where no app
     reported it)."""
     def tenth(value: float) -> "float | None":
         return round(value, 1) or None
@@ -357,6 +361,7 @@ def session_entries(riders: list, stats: dict, known_spots=()) -> list:
             "height_m": tenth(max((d.get("height_m") or 0) for d in sources.values())),
             "jump_distance_m": tenth(max((d.get("jump_distance_m") or 0) for d in sources.values())),
             "distance_km": tenth(max((d.get("distance_m") or 0) for d in sources.values()) / 1000),
+            "speed_kmh": tenth(max((d.get("speed_kmh") or 0) for d in sources.values())),
             "kite": kite or None,
             "spot": _spot_label(sources, known_spots) or None,
         })
