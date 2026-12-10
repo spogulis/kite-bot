@@ -30,6 +30,11 @@ PAGE_SIZE = 50
 # day sits (2026-09-27: 651 entries, the old 12-page cap lost 51).
 MAX_SEARCH_PAGES = 120  # ~6000 riders; a 30-day window is ~5-6k in season
 
+# A day scan is 100+ page requests; without retries one dropped connection
+# lost the whole provider's riders from the morning recap (2026-12-06: a
+# Sunday's Surfr sessions never posted). Seconds to wait before each retry.
+RETRY_DELAYS = (2, 5, 15)
+
 log = logging.getLogger(__name__)
 
 
@@ -42,6 +47,23 @@ def normalize(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
 
 
+async def get_json(client: httpx.AsyncClient, url: str, **kwargs):
+    """GET url and parse JSON, retrying (see RETRY_DELAYS) on network errors,
+    429 and 5xx. Other HTTP errors and bad JSON on the last try are raised."""
+    for attempt, delay in enumerate((*RETRY_DELAYS, None)):
+        try:
+            response = await client.get(url, **kwargs)
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+            retryable = status is None or status == 429 or status >= 500
+            if delay is None or not retryable:
+                raise
+            log.info("%s failed (%s), retry %d in %ss", url, exc, attempt + 1, delay)
+            await asyncio.sleep(delay)
+
+
 async def _page(client: httpx.AsyncClient, token: str, feature: str, game_type: str,
                 offset: int, start: "int | None" = None, end: "int | None" = None) -> dict:
     params = {"offset": offset, "limit": PAGE_SIZE, "feature": feature, "game_type": game_type}
@@ -50,10 +72,8 @@ async def _page(client: httpx.AsyncClient, token: str, feature: str, game_type: 
     if end is not None:
         params["end_date"] = end
     try:
-        response = await client.get(API_URL, params=params,
-                                    headers={"Authorization": token}, timeout=20)
-        response.raise_for_status()
-        data = response.json()
+        data = await get_json(client, API_URL, params=params,
+                              headers={"Authorization": token}, timeout=20)
     except (httpx.HTTPError, ValueError) as exc:
         raise WooError(f"WOO request failed: {exc}") from exc
     if data.get("status") != "ok":

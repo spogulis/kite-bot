@@ -15,7 +15,7 @@ import logging
 
 import httpx
 
-from .woo import normalize
+from .woo import get_json, normalize
 
 API_URL = "https://kiter-271715.appspot.com/leaderboards/list/{category}/{period}/{page}"
 
@@ -42,11 +42,9 @@ async def _page(client: httpx.AsyncClient, token: str, category: str, period: st
     if date_from and date_to:
         params.update({"from": date_from, "to": date_to})
     try:
-        response = await client.get(
-            API_URL.format(category=category, period=period, page=page),
+        data = await get_json(
+            client, API_URL.format(category=category, period=period, page=page),
             params=params, timeout=30)
-        response.raise_for_status()
-        data = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise SurfrError(f"Surfr request failed: {exc}") from exc
     if isinstance(data, dict):  # {"error": ...}
