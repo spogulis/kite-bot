@@ -1,5 +1,5 @@
 """MCP server: the forecast, route planner, spots and riders as read-only
-tools for an AI chat app (Bonsai Chat, Claude Code, anything that speaks MCP
+tools for an AI chat app (Mikītis, Claude Code, anything that speaks MCP
 over Streamable HTTP).
 
 Off unless MCP_TOKEN is set in .env. It listens on its own port (MCP_PORT,
