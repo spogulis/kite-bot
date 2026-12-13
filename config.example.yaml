@@ -44,6 +44,9 @@ day_end_hour: 20
                              # data/spots.yaml; 0 = anywhere (e.g. to test at home)
 # livetrack_chats: [12345678]   # tip: your own user id (/id) to test in private first
 
+# Readiness from life-signals (README "Readiness"): your own DM chat id(s). Needs LIFE_SIGNALS_* in .env.
+# readiness_chats: [12345678]
+
 # Telegram user ids that may edit spots and (un)subscribe chats, wherever they
 # write. Empty list = group admins may manage in groups, anyone in a private
 # chat. Find your id with /id. Example: [12345678]

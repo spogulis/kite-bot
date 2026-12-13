@@ -10,7 +10,8 @@ services:
     # is reachable only on this compose network, by cloudflared below.
     # The MCP server (MCP_TOKEN in .env, README "MCP") listens on :8081 for
     # chat apps that join the kitebot-mcp network; cloudflared is not on it.
-    networks: [default, mcp]
+    # signals: life-signals' readiness (README "Readiness"); remove it if life-signals isn't installed
+    networks: [default, mcp, signals]
 
   # Mini App tunnel (README "Mini App"). Starts only with the "webapp"
   # profile — COMPOSE_PROFILES=webapp in .env — and needs TUNNEL_TOKEN there.
@@ -27,5 +28,8 @@ services:
     profiles: ["webapp"]
 
 networks:
+  signals:
+    name: life-signals_default
+    external: true
   mcp:
     name: kitebot-mcp

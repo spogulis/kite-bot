@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-13 · Readiness line from life-signals, own DM only, only with wind
+Health data is personal, so it goes only to chat ids listed in `readiness_chats`, never to groups, and as its own
+message so the shared forecast text stays the same for every chat. Skipped on windless mornings (nothing to
+decide). life-signals does the scoring; the bot only translates its reason codes to Latvian.
+
 ## 2026-12-09 · Mailbox read-only over the last 2 days instead of "unread, then mark read"
 Opening the bot's mailbox by hand marked invites read and the bot skipped them. Now it searches
 mail of the last 2 days by sender, fetches with BODY.PEEK, remembers UIDs in memory and relies on

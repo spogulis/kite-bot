@@ -438,6 +438,19 @@ Limits:
 - The LiveTrack API is undocumented (docs/ASSUMPTIONS.md). If it changes, the
   map stays empty, but the button still opens Garmin's own page.
 
+## Readiness (optional, needs life-signals)
+
+On mornings with wind, the chats in `readiness_chats` (meant for your own DM with the bot) get one more short
+message after the forecast: 🟢 go / 🟡 easier / 🔴 rest, with the reason (HRV, resting HR, sleep, yesterday's hard
+training, signs of illness), from the life-signals app on the same server (`GET /api/readiness`).
+
+- `.env`: `LIFE_SIGNALS_URL=http://life-signals:8110` and `LIFE_SIGNALS_TOKEN` (made by life-signals'
+  `deploy/connect-kitebot.sh`).
+- `config.yaml`: `readiness_chats: [<your id from /id>]`.
+- `compose.yaml` joins the `life-signals_default` network; without life-signals, remove `signals` there.
+- `/testdigest` in that chat shows the line it would send. Group chats never get it. If life-signals is down or
+  has no data from last night, nothing is sent and the forecast goes out as usual.
+
 ## MCP (optional)
 
 An [MCP](https://modelcontextprotocol.io) server lets an AI chat app answer

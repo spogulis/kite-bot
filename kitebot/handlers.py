@@ -23,7 +23,7 @@ from telegram.ext import (
     MessageHandler, filters,
 )
 
-from . import config, routes, surfr, woo
+from . import config, readiness, routes, surfr, woo
 from .analysis import (
     clip_past, dry_windows, narrowed_bounds, sectors_from_toggles, toggles_from_sectors,
 )
@@ -1871,6 +1871,10 @@ async def cmd_testdigest(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if sub is not None and sub.spots:
         outro += f"\nŠī čata spotu filtrs: {', '.join(sub.spots)}."
     outro += f"\nWOO: {recap_status}."
+    if msg.chat_id in settings.readiness_chats:
+        line = readiness.to_html(await readiness.fetch(), _today(settings).isoformat()) \
+            if readiness.configured() else None
+        outro += "\nGatavība (tikai šeit, ja ir vējš): " + (line or "nav datu / nav ieslēgta") + "."
     text = intro + "\n\n" + body + "\n\n" + outro
     if settings.digest_map and any_windows(results):
         photo = morning_map(results, settings)
@@ -1915,6 +1919,22 @@ async def daily_job(context: ContextTypes.DEFAULT_TYPE) -> None:
             continue
         markup = webapp_markup(settings, sub.chat_id, getattr(context.bot, "username", None))
         await _send_digest(context, sub, cache[key], markup, photo=maps[key])
+    await _send_readiness(context, settings, results)
+
+
+async def _send_readiness(context: ContextTypes.DEFAULT_TYPE, settings, results: list) -> None:
+    """The owner's go/easy/rest line, only on mornings with wind (README "Readiness")."""
+    if not settings.readiness_chats or not any_windows(results) or not readiness.configured():
+        return
+    line = readiness.to_html(await readiness.fetch(), _today(settings).isoformat())
+    if line is None:
+        log.info("readiness: nothing fresh for today, no message")
+        return
+    for chat_id in settings.readiness_chats:
+        try:
+            await context.bot.send_message(chat_id=chat_id, text=line, parse_mode=ParseMode.HTML)
+        except TelegramError as exc:
+            log.warning("readiness: could not send to chat %s: %s", chat_id, exc)
 
 
 CAPTION_LIMIT = 1000  # Telegram allows 1024 visible characters in a photo caption
