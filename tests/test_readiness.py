@@ -56,7 +56,7 @@ def test_fetch_sends_token_and_path(monkeypatch):
 
     def handler(req):
         seen["url"], seen["auth"] = str(req.url), req.headers["authorization"]
-        return httpx.Response(200, json=data())
+        return httpx.Response(200, json={"data": data(), "computed_at": "2026-07-01T05:00:00+00:00"})
     assert run_fetch(monkeypatch, handler)["level"] == "easy"
     assert seen == {"url": "http://ls:8110/api/readiness", "auth": "Bearer t"}
 
@@ -64,6 +64,7 @@ def test_fetch_sends_token_and_path(monkeypatch):
 def test_fetch_failure_is_none(monkeypatch):
     assert run_fetch(monkeypatch, lambda req: httpx.Response(401)) is None
     assert run_fetch(monkeypatch, lambda req: httpx.Response(200, text="not json")) is None
+    assert run_fetch(monkeypatch, lambda req: httpx.Response(200, json={"data": None})) is None
 
 
 class FakeBot:

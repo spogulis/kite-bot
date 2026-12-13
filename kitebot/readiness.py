@@ -49,7 +49,9 @@ async def fetch(client: "httpx.AsyncClient | None" = None) -> "dict | None":
     except (httpx.HTTPError, ValueError) as exc:
         log.warning("readiness: life-signals not reachable: %s", exc)
         return None
-    return data if isinstance(data, dict) else None
+    # life-signals answers {"data": {...}, "computed_at": ...}
+    body = data.get("data") if isinstance(data, dict) else None
+    return body if isinstance(body, dict) else None
 
 
 def to_html(data: "dict | None", today: str) -> "str | None":
